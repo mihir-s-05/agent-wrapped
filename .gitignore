@@ -1,0 +1,48 @@
+# Dependencies, generated website and portable builds
+node_modules/
+/dist/
+/release/
+.vite/
+
+# Local settings and credentials
+.env*
+!.env.example
+.npmrc
+*.key
+*.pem
+*.local
+
+# Private recaps, session exports and scanner caches
+/exports/
+/.agent-wrapped/
+*.awr
+*.usage.json
+*.jsonl
+*.ndjson
+*.jsonl.zst
+*.jsonl.zstd
+*.ndjson.zst
+*.ndjson.zstd
+*.sqlite
+*.sqlite3
+*.db
+*.vscdb
+*-shm
+*-wal
+[Aa]gent-[Ww]rapped-*.png
+[Aa]gent-[Ww]rapped-*.mp4
+[Aa]gent-[Ww]rapped-*.webm
+
+# Test and diagnostic output
+coverage/
+test-results/
+playwright-report/
+blob-report/
+*.log
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+*.swp

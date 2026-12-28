@@ -1,0 +1,36 @@
+{
+  "name": "agent-wrapped",
+  "version": "1.0.0",
+  "description": "A local year in review for your coding agents and T3 Code environments.",
+  "scripts": {
+    "dev": "npm run scanner && node server/index.js --dev",
+    "start": "npm run build && node server/index.js",
+    "build": "vite build && npm run scanner",
+    "scanner": "rolldown server/scanner.mjs --platform node --format esm --file dist/scanner.mjs",
+    "package": "npm run build && node scripts/package.mjs",
+    "banner": "node scripts/banner.mjs",
+    "test": "node --test tests/calendar.test.js tests/scan.test.js tests/harnesses.test.js",
+    "test:ui": "npm run build && node tests/browser.mjs",
+    "test:package": "npm run package && node tests/portable.mjs",
+    "format:check": "prettier --check .",
+    "check": "npm run format:check && npm test && npm run test:package"
+  },
+  "type": "module",
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "private": true,
+  "devDependencies": {
+    "fflate": "^0.8.4",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "rolldown": "^1.6.0",
+    "vite": "^8.4.6"
+  }
+}

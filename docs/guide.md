@@ -1,0 +1,48 @@
+# Using Agent Wrapped
+
+## Pick a year and your computers
+
+- Click the year sticker or the date in the footer. Dates start at midnight on January 1 in the selected time zone and end just before the next January 1. The default is your browser’s time zone. Changing the zone recalculates the entire recap, including your streak, from individual timestamps.
+- **All environments** opens the machine picker. It lists the local machine and your T3 Code links. The app uses `t3 environment list --json` or read-only link metadata from the T3 database. On a Tailscale network it matches linked environment names to computers and SSH aliases. It verifies the T3 environment ID before scanning a matched host. Use **Scan details** to change the SSH host or OS.
+- **Tailscale** lists computers even if they have no T3 link. The app uses the installed Tailscale CLI. For WSL, configure a distinct SSH alias with the correct port in your SSH config. The SSH user needs access to the session folders and a recent Node.js on that machine. The scanner uses existing SSH keys and verified host keys, with no password prompts. T3’s authorization to read threads does not grant SSH access.
+- **Import** works without SSH. Download the scanner from the site, copy it to the computer and run `node scanner.mjs --save`. Import the resulting `agent-wrapped.awr` file on the first computer. The scanner will not overwrite a previous export. Keep this file private. Reloading the page drops the import from your selection. Stopping the server discards it from memory.
+- Refresh reads changed logs again. First scans of large compressed archives can take a couple of minutes. You can play with any subset of available computers while another machine loads.
+
+## Add a missing agent
+
+Open **Agents** and search by name. The search includes apps with no recorded sessions. Pick one and choose **Add sessions**. For a tool outside the catalog, choose **Add agent → Other agent** or click **Add** beside an empty search result.
+
+- **Session files** reads a single file or a folder. Choose the agent’s own format or a JSON usage export. **Browse** lists folders and candidate filenames under your home directory. For another drive, paste a full path. For a linked computer, pick it first and enter its path. A leading `~/` refers to the home directory on the selected computer.
+- **Enter by hand** adds one session in the recap’s time zone. Model and token count are optional. If the clock moved back that day, choose which occurrence of the time you meant. If you later import that session’s log, remove the manual entry to avoid counting it twice.
+- **Added by you** lists your entries on the agent’s detail page. Use the trash icon and confirm **Remove** to take one out of the recap. Your original files stay untouched. If a scan only found sessions in a different year, click **Show** next to that year.
+
+For a custom agent, use a JSON array or a JSONL file with one record per line. Include the UTC offset with each timestamp. Use the same `sessionId` for calls in a single conversation and a distinct `requestId` for each call.
+
+```json
+{
+  "timestamp": "2025-11-15T22:30:00+01:00",
+  "sessionId": "chat-1",
+  "requestId": "call-1",
+  "model": "example",
+  "inputTokens": 120,
+  "outputTokens": 40
+}
+```
+
+You can use `totalTokens` in place of the input and output fields. With just a timestamp and session ID the session counts toward active days and streaks.
+
+## Play your recap
+
+Click **Play my recap** to start. Each chapter stays up for ten seconds. Use the arrows, the progress bar or a swipe to jump ahead or go back. Press Space to pause or resume when focus is outside the controls. Opening a picker or switching tabs pauses the recap. The final card stays on screen until you choose **Replay** or return home.
+
+- Open **Agents** at the top. **Your year** shows what the selected computers recorded. **Supported** lists the readers, including clients that need T3 Code. Search by app or model and open an entry to see which computers ran it. Choose **View recap** for that agent alone. Choose **Back to all agents** to clear the filter.
+- On the record, switch between tokens and sessions. Tap the disc to go to the next agent. Try picking a month, clicking a calendar date or dragging the clock.
+- For a recording, check **Hide device names in the recap** in the environment picker. The last chapter saves a PNG with the chosen time zone. It always leaves out computer names and session IDs.
+
+## Privacy
+
+The production server listens on IPv4 loopback. The site bundles its fonts and logos. Reading T3 links and Tailscale status uses their installed clients. Remote collection sends the scanner over SSH and returns timestamps, opaque identifiers, model names and counts. It leaves session files alone and installs nothing remotely. The scanner uses T3 settings to look up the client ID for custom ACP instances. It does not export settings, credentials, prompts, replies, file contents or tool arguments.
+
+The computer serving the site stores scan results, paths you add and manual entries under `~/.agent-wrapped/sessions`. Future scans recheck your added paths. Clearing this directory with the server stopped also removes your manual entries and saved paths. Browser storage holds your time zone and saved SSH selections. Keep scan exports private. The portable ZIP contains no scan data, personal cards or recordings.
+
+[Supported agents and counting rules](sources.md) · [Back to the README](../README.md)

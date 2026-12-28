@@ -1,0 +1,4 @@
+# Keep generated dependencies, third-party marks and license text intact.
+package-lock.json
+public/marks/
+licenses/
