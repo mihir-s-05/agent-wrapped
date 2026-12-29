@@ -1,11 +1,13 @@
 import { readFile, readFile as readFile$1, readdir, readdir as readdir$1, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, basename as basename$1, dirname, dirname as dirname$1, isAbsolute, join, join as join$1, parse as parse$1, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { createZstdDecompress, gzipSync, zstdDecompressSync } from "node:zlib";
 import { createReadStream, existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { availableParallelism, homedir, totalmem } from "node:os";
+import { setTimeout } from "node:timers/promises";
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
+import { hash as hash$1 } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 // server/catalog.js
 const format = 5;
@@ -604,10 +606,11 @@ async function inventory(locations = []) {
 	};
 }
 // server/readers/io.mjs
-const hash = (value) => createHash("sha256").update(value).digest("base64url").slice(0, 20);
+const hash = (value) => hash$1("sha256", value, "base64url").slice(0, 20);
 async function* chunks(path) {
-	const stream = createReadStream(path, { highWaterMark: 262144 });
-	const input = /\.zst(d)?$/.test(path) ? stream.pipe(createZstdDecompress({ chunkSize: 262144 })) : stream;
+	const chunkSize = 524288;
+	const stream = createReadStream(path, { highWaterMark: chunkSize });
+	const input = /\.zstd?$/i.test(path) ? stream.pipe(createZstdDecompress({ chunkSize })) : stream;
 	const forward = (err) => input.destroy(err);
 	if (input !== stream) stream.on("error", forward);
 	try {
@@ -678,14 +681,21 @@ function recordHandoff(file, time, task, parent, child, status) {
 	if (status != null) row.push(status === "completed" ? 1 : 0);
 	(file.handoffs ??= []).push(row);
 }
+const codexBody = /^\{(?:"timestamp":"[\dT:.Z+-]+",)?"type":"(?:response_item|compacted)"/;
+const codexMetadata = /"(?:session_meta|turn_context|token_usage_record|task_started|task_complete|turn_aborted|token_count)"/;
+const tokenCount = Buffer.from("\"token_count\"");
+const usage = Buffer.from("\"usage\"");
+const turnDuration = Buffer.from("\"turn_duration\"");
 async function* logRecords(path, file) {
-	let pending = [], size = 0;
+	const codex = file.source !== "records" && file.provider === "codex";
+	const claude = file.source !== "records" && file.provider === "claude";
+	let pending = [], size = 0, skip = false;
 	function decode(buf) {
 		if (!buf.length || buf.length === 1 && buf[0] === 13) return;
-		if (file.source !== "records" && file.provider === "codex") {
-			const prefix = buf.subarray(0, 200);
-			if (!prefix.includes("\"session_meta\"") && !prefix.includes("\"turn_context\"") && !prefix.includes("\"token_usage_record\"") && !prefix.includes("\"task_started\"") && !prefix.includes("\"task_complete\"") && !prefix.includes("\"turn_aborted\"") && !buf.includes("\"token_count\"")) return;
-		} else if (file.source !== "records" && file.provider === "claude" && !buf.includes("\"usage\"") && !buf.subarray(0, 250).includes("\"turn_duration\"")) return;
+		if (codex) {
+			const head = buf.toString("latin1", 0, 200);
+			if (codexBody.test(head) || !codexMetadata.test(head) && !buf.includes(tokenCount)) return;
+		} else if (claude && !buf.includes(usage) && !buf.subarray(0, 250).includes(turnDuration)) return;
 		try {
 			return JSON.parse(buf.toString("utf8"));
 		} catch {
@@ -694,6 +704,12 @@ async function* logRecords(path, file) {
 	}
 	for await (const chunk of chunks(path)) {
 		let offset = 0, end;
+		if (skip) {
+			end = chunk.indexOf(10);
+			if (end < 0) continue;
+			offset = end + 1;
+			skip = false;
+		}
 		while ((end = chunk.indexOf(10, offset)) !== -1) {
 			let line = chunk.subarray(offset, end);
 			if (size) {
@@ -710,6 +726,10 @@ async function* logRecords(path, file) {
 			offset = end + 1;
 		}
 		if (offset < chunk.length) {
+			if (!size && codex && codexBody.test(chunk.toString("latin1", offset, offset + 200))) {
+				skip = true;
+				continue;
+			}
 			size += chunk.length - offset;
 			if (size <= 67108864) pending.push(chunk.subarray(offset));
 		}
@@ -2166,7 +2186,7 @@ function antigravity(path, file) {
 	});
 }
 async function readSession(path, { key, provider, source, location }, links) {
-	const file = blankFile(key, provider, source, /\.zst(d)?$/.test(path));
+	const file = blankFile(key, provider, source, /\.zstd?$/i.test(path));
 	if (location) file.location = location;
 	if (source === "records") await records(path, file);
 	else if (provider === "claude") await claude(logRecords(path, file), file);
@@ -2186,6 +2206,127 @@ async function readSession(path, { key, provider, source, location }, links) {
 		if (extra.events.length || extra.observations?.length) return [extra, file];
 	}
 	return [file];
+}
+// server/read-files.mjs
+const mb = 1048576;
+const reader = "agent-wrapped-reader";
+function readerCount(files, bytes, cores = availableParallelism(), memory = Math.min(totalmem(), process.constrainedMemory() || 1e400)) {
+	const count = Math.min(6, files, cores - 1, Math.floor(memory / (1536 * mb)), Math.ceil(bytes / (192 * mb)));
+	return count >= 2 ? count : 0;
+}
+async function describe(job) {
+	const { path, provider, source, location } = job;
+	const s = await stat(path);
+	job.key = hash([
+		5,
+		provider,
+		source,
+		path,
+		s.size,
+		s.mtimeMs,
+		s.ctimeMs,
+		...location ? [location] : []
+	].join("/"));
+	job.weight = s.size * (/\.zstd?$/i.test(path) ? 4 : 1);
+}
+async function read(job) {
+	try {
+		const links = /* @__PURE__ */ new Map();
+		return {
+			files: await readSession(job.path, job, links),
+			links
+		};
+	} catch {
+		return null;
+	}
+}
+if (parentPort && workerData === reader) parentPort.on("message", async (job) => {
+	if (!job) return parentPort.close();
+	parentPort.postMessage(await read(job));
+});
+function startReader(queue, accept) {
+	const worker = new Worker(new URL(import.meta.url), {
+		workerData: reader,
+		execArgv: [],
+		resourceLimits: { maxYoungGenerationSizeMb: 8 }
+	});
+	return new Promise((resolve) => {
+		let current;
+		function next() {
+			current = queue.pop();
+			worker.postMessage(current);
+		}
+		worker.on("message", (result) => {
+			accept(current, result);
+			next();
+		});
+		worker.once("error", () => {});
+		worker.once("exit", () => {
+			if (current) queue.push(current);
+			resolve();
+		});
+		next();
+	});
+}
+async function drain(queue, limit, run) {
+	const take = async () => {
+		while (queue.length) await run(queue.pop());
+	};
+	await Promise.all(Array.from({ length: Math.min(queue.length, limit) }, take));
+}
+async function readFiles(entries, report, readHistory, chooseReaders = readerCount) {
+	const jobs = [...entries].map(([path, meta], index) => ({
+		path,
+		...meta,
+		index
+	}));
+	const results = new Array(jobs.length);
+	const retry = [];
+	const queue = [];
+	let weight = 0;
+	await drain(jobs, 12, async (job) => {
+		try {
+			await describe(job);
+			weight += job.weight;
+			queue.push(job);
+		} catch {
+			retry.push(job);
+		}
+	});
+	const accept = (job, result) => {
+		if (result) results[job.index] = result;
+		else retry.push(job);
+	};
+	const count = chooseReaders(queue.length, weight);
+	const workers = [];
+	if (count) {
+		queue.sort((a, b) => a.weight - b.weight);
+		for (let i = 0; i < count; i++) try {
+			workers.push(startReader(queue, accept));
+		} catch {
+			break;
+		}
+	}
+	readHistory();
+	await Promise.all(workers);
+	await drain(queue, 3, async (job) => accept(job, await read(job)));
+	if (retry.length) {
+		await setTimeout(350);
+		await drain(retry, 3, async (job) => {
+			try {
+				await describe(job);
+				results[job.index] = await read(job);
+			} catch {}
+			if (!results[job.index]) report.unreadable++;
+		});
+	}
+	const links = /* @__PURE__ */ new Map();
+	for (const result of results) {
+		if (!result) continue;
+		report.files.push(...result.files);
+		for (const [file, link] of result.links) links.set(file, link);
+	}
+	linkCodexSpawns(links);
 }
 // server/readers/t3.mjs
 const aliases = {
@@ -2365,47 +2506,7 @@ async function scan({ expected, locations = [] } = {}) {
 	report.cascadeArchives = cascadeArchives;
 	report.unreadable = unreadable;
 	report.legacy = legacy;
-	const retry = [];
-	const links = /* @__PURE__ */ new Map();
-	async function worker(queue, firstPass) {
-		while (queue.length) {
-			const [path, { provider, source, location }] = queue.pop();
-			try {
-				const s = await stat(path);
-				const key = hash([
-					5,
-					provider,
-					source,
-					path,
-					s.size,
-					s.mtimeMs,
-					s.ctimeMs,
-					...location ? [location] : []
-				].join("/"));
-				report.files.push(...await readSession(path, {
-					key,
-					provider,
-					source,
-					location
-				}, links));
-			} catch {
-				if (firstPass) retry.push([path, {
-					provider,
-					source,
-					location
-				}]);
-				else report.unreadable++;
-			}
-		}
-	}
-	const queue = [...entries];
-	await Promise.all(Array.from({ length: 3 }, () => worker(queue, true)));
-	if (retry.length) {
-		await new Promise((resolve) => setTimeout(resolve, 350));
-		await Promise.all(Array.from({ length: 3 }, () => worker(retry, false)));
-	}
-	linkCodexSpawns(links);
-	readT3(report, join$1(state, "statev2.sqlite"));
+	await readFiles(entries, report, () => readT3(report, join$1(state, "statev2.sqlite")));
 	return report;
 }
 async function printScan(options) {
@@ -2419,5 +2520,5 @@ async function printScan(options) {
 		console.log("Saved agent-wrapped.awr");
 	} else process.stdout.write(data);
 }
-if (process.argv[1] && process.argv[1] !== "-" && import.meta.url === pathToFileURL(process.argv[1]).href) await printScan();
+if (isMainThread && process.argv[1] && process.argv[1] !== "-" && import.meta.url === pathToFileURL(process.argv[1]).href) await printScan();
 export { claude, codex, codexTokens, format, printScan, scan };
