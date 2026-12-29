@@ -2,11 +2,12 @@ import { readFile, readFile as readFile$1, readdir, readdir as readdir$1, realpa
 import { basename, basename as basename$1, dirname, dirname as dirname$1, isAbsolute, join, join as join$1, parse as parse$1, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import { createZstdDecompress, gzipSync, zstdDecompressSync } from "node:zlib";
-import { createReadStream, existsSync, readFileSync } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { constants, createZstdCompress, createZstdDecompress, gzipSync, zstdDecompressSync } from "node:zlib";
+import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSync } from "node:fs";
 import { availableParallelism, homedir, totalmem } from "node:os";
 import { setTimeout } from "node:timers/promises";
-import { Buffer } from "node:buffer";
+import { Buffer as Buffer$1 } from "node:buffer";
 import { hash as hash$1 } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 // server/catalog.js
@@ -607,10 +608,37 @@ async function inventory(locations = []) {
 }
 // server/readers/io.mjs
 const hash = (value) => hash$1("sha256", value, "base64url").slice(0, 20);
-async function* chunks(path) {
+function smallLog(path, size, compressed) {
+	const bytes = Buffer.allocUnsafe(size + 1);
+	const fd = openSync(path, "r");
+	try {
+		if (readSync(fd, bytes) !== size) return;
+	} finally {
+		closeSync(fd);
+	}
+	const data = bytes.subarray(0, size);
+	if (!compressed) return data;
+	try {
+		return zstdDecompressSync(data, {
+			chunkSize: 262144,
+			maxOutputLength: 16777216
+		});
+	} catch (err) {
+		if (err.code !== "ERR_BUFFER_TOO_LARGE") throw err;
+	}
+}
+async function* chunks(path, size) {
+	const compressed = /\.zstd?$/i.test(path);
+	if (!isMainThread && size <= 2097152) {
+		const data = smallLog(path, size, compressed);
+		if (data) {
+			yield data;
+			return;
+		}
+	}
 	const chunkSize = 524288;
 	const stream = createReadStream(path, { highWaterMark: chunkSize });
-	const input = /\.zstd?$/i.test(path) ? stream.pipe(createZstdDecompress({ chunkSize })) : stream;
+	const input = compressed ? stream.pipe(createZstdDecompress({ chunkSize })) : stream;
 	const forward = (err) => input.destroy(err);
 	if (input !== stream) stream.on("error", forward);
 	try {
@@ -681,12 +709,12 @@ function recordHandoff(file, time, task, parent, child, status) {
 	if (status != null) row.push(status === "completed" ? 1 : 0);
 	(file.handoffs ??= []).push(row);
 }
-const codexBody = /^\{(?:"timestamp":"[\dT:.Z+-]+",)?"type":"(?:response_item|compacted)"/;
+const codexBody = /^\{(?:"timestamp":"[\dT:.Z+-]+",)?(?:"ordinal":\d+,)?"type":"(?:response_item|compacted|event_msg","payload":\{"type":"(?:item_completed|item_started|exec_command_end|agent_message|user_message|agent_reasoning|mcp_tool_call_end|patch_apply_end))"/;
 const codexMetadata = /"(?:session_meta|turn_context|token_usage_record|task_started|task_complete|turn_aborted|token_count)"/;
-const tokenCount = Buffer.from("\"token_count\"");
-const usage = Buffer.from("\"usage\"");
-const turnDuration = Buffer.from("\"turn_duration\"");
-async function* logRecords(path, file) {
+const tokenCount = Buffer$1.from("\"token_count\"");
+const usage = Buffer$1.from("\"usage\"");
+const turnDuration = Buffer$1.from("\"turn_duration\"");
+async function* logRecords(path, file, sizeHint) {
 	const codex = file.source !== "records" && file.provider === "codex";
 	const claude = file.source !== "records" && file.provider === "claude";
 	let pending = [], size = 0, skip = false;
@@ -702,7 +730,7 @@ async function* logRecords(path, file) {
 			file.invalid++;
 		}
 	}
-	for await (const chunk of chunks(path)) {
+	for await (const chunk of chunks(path, sizeHint)) {
 		let offset = 0, end;
 		if (skip) {
 			end = chunk.indexOf(10);
@@ -713,10 +741,10 @@ async function* logRecords(path, file) {
 		while ((end = chunk.indexOf(10, offset)) !== -1) {
 			let line = chunk.subarray(offset, end);
 			if (size) {
-				if (size <= 67108864) line = Buffer.concat([...pending, line]);
+				if (size <= 67108864) line = Buffer$1.concat([...pending, line]);
 				else {
 					file.invalid++;
-					line = Buffer.alloc(0);
+					line = Buffer$1.alloc(0);
 				}
 				pending = [];
 				size = 0;
@@ -735,7 +763,7 @@ async function* logRecords(path, file) {
 		}
 	}
 	if (size && size <= 67108864) {
-		const obj = decode(Buffer.concat(pending));
+		const obj = decode(Buffer$1.concat(pending));
 		if (obj) yield obj;
 	}
 }
@@ -1281,7 +1309,7 @@ function zed(db, file, available) {
 	const created = columns(db, "threads").has("created_at") ? "created_at" : "NULL AS created_at";
 	const projection = db.prepare("SELECT id,data_type,data,updated_at," + created + " FROM threads");
 	for (const row of projection.iterate()) try {
-		let content = Buffer.from(row.data);
+		let content = Buffer$1.from(row.data);
 		if (row.data_type === "zstd") content = zstdDecompressSync(content, { maxOutputLength: 33554432 });
 		else if (row.data_type !== "json") continue;
 		const thread = JSON.parse(content.toString());
@@ -1354,8 +1382,8 @@ function cursorCli(db, file, path, available) {
 	if (!available.has("meta")) return;
 	const row = db.prepare("SELECT value FROM meta LIMIT 1").get();
 	if (!row) return;
-	const raw = typeof row.value === "string" ? row.value : Buffer.from(row.value).toString();
-	const m = parse(raw) ?? parse(Buffer.from(raw, "hex").toString());
+	const raw = typeof row.value === "string" ? row.value : Buffer$1.from(row.value).toString();
+	const m = parse(raw) ?? parse(Buffer$1.from(raw, "hex").toString());
 	if (!m || !available.has("blobs")) return;
 	if (!db.prepare(`SELECT 1 FROM blobs WHERE
   CASE WHEN json_valid(CAST(data AS TEXT)) THEN json_extract(CAST(data AS TEXT),'$.role') IN ('user','assistant') ELSE 0 END LIMIT 1`).get()) return;
@@ -2107,17 +2135,17 @@ function fields(bytes) {
 const first = (map, id) => map.get(id)?.[0];
 const num = (map, id) => count(first(map, id)) ? first(map, id) : 0;
 const sub = (map, id) => fields(first(map, id));
-const text = (map, id) => first(map, id) instanceof Uint8Array ? Buffer.from(first(map, id)).toString().trim() : "";
+const text = (map, id) => first(map, id) instanceof Uint8Array ? Buffer$1.from(first(map, id)).toString().trim() : "";
 const timestamp = (map) => num(map, 1) * 1e3 + Math.floor(num(map, 2) / 1e6);
 function antigravityIndex(path, file) {
 	withDatabase(path, (db) => {
 		const rows = db.prepare("SELECT value FROM ItemTable WHERE key IN ('unifiedStateSync.trajectorySummaries','antigravityUnifiedStateSync.trajectorySummaries')");
 		for (const { value } of rows.iterate()) {
-			const index = fields(Buffer.from(value, "base64"));
+			const index = fields(Buffer$1.from(value, "base64"));
 			for (const bytes of index.get(1) || []) try {
 				const entry = fields(bytes);
 				const sid = text(entry, 1);
-				const payload = fields(Buffer.from(text(sub(entry, 2), 1), "base64"));
+				const payload = fields(Buffer$1.from(text(sub(entry, 2), 1), "base64"));
 				if (!sid || !num(payload, 2)) continue;
 				const created = timestamp(sub(payload, 3)), lastStep = timestamp(sub(sub(payload, 15), 7));
 				if (goodTime(created)) observe(file, created, sid);
@@ -2185,12 +2213,12 @@ function antigravity(path, file) {
 		}
 	});
 }
-async function readSession(path, { key, provider, source, location }, links) {
+async function readSession(path, { key, provider, source, location, size }, links) {
 	const file = blankFile(key, provider, source, /\.zstd?$/i.test(path));
 	if (location) file.location = location;
 	if (source === "records") await records(path, file);
-	else if (provider === "claude") await claude(logRecords(path, file), file);
-	else if (provider === "codex") await codex(logRecords(path, file), file, links);
+	else if (provider === "claude") await claude(logRecords(path, file, size), file);
+	else if (provider === "codex") await codex(logRecords(path, file, size), file, links);
 	else if (source === "editor:ag-index") antigravityIndex(path, file);
 	else if (source === "editor:ag-cli") {
 		for await (const row of logRecords(path, file)) if (row.conversationId) observe(file, numericTime(row.timestamp), row.conversationId);
@@ -2206,127 +2234,6 @@ async function readSession(path, { key, provider, source, location }, links) {
 		if (extra.events.length || extra.observations?.length) return [extra, file];
 	}
 	return [file];
-}
-// server/read-files.mjs
-const mb = 1048576;
-const reader = "agent-wrapped-reader";
-function readerCount(files, bytes, cores = availableParallelism(), memory = Math.min(totalmem(), process.constrainedMemory() || 1e400)) {
-	const count = Math.min(6, files, cores - 1, Math.floor(memory / (1536 * mb)), Math.ceil(bytes / (192 * mb)));
-	return count >= 2 ? count : 0;
-}
-async function describe(job) {
-	const { path, provider, source, location } = job;
-	const s = await stat(path);
-	job.key = hash([
-		5,
-		provider,
-		source,
-		path,
-		s.size,
-		s.mtimeMs,
-		s.ctimeMs,
-		...location ? [location] : []
-	].join("/"));
-	job.weight = s.size * (/\.zstd?$/i.test(path) ? 4 : 1);
-}
-async function read(job) {
-	try {
-		const links = /* @__PURE__ */ new Map();
-		return {
-			files: await readSession(job.path, job, links),
-			links
-		};
-	} catch {
-		return null;
-	}
-}
-if (parentPort && workerData === reader) parentPort.on("message", async (job) => {
-	if (!job) return parentPort.close();
-	parentPort.postMessage(await read(job));
-});
-function startReader(queue, accept) {
-	const worker = new Worker(new URL(import.meta.url), {
-		workerData: reader,
-		execArgv: [],
-		resourceLimits: { maxYoungGenerationSizeMb: 8 }
-	});
-	return new Promise((resolve) => {
-		let current;
-		function next() {
-			current = queue.pop();
-			worker.postMessage(current);
-		}
-		worker.on("message", (result) => {
-			accept(current, result);
-			next();
-		});
-		worker.once("error", () => {});
-		worker.once("exit", () => {
-			if (current) queue.push(current);
-			resolve();
-		});
-		next();
-	});
-}
-async function drain(queue, limit, run) {
-	const take = async () => {
-		while (queue.length) await run(queue.pop());
-	};
-	await Promise.all(Array.from({ length: Math.min(queue.length, limit) }, take));
-}
-async function readFiles(entries, report, readHistory, chooseReaders = readerCount) {
-	const jobs = [...entries].map(([path, meta], index) => ({
-		path,
-		...meta,
-		index
-	}));
-	const results = new Array(jobs.length);
-	const retry = [];
-	const queue = [];
-	let weight = 0;
-	await drain(jobs, 12, async (job) => {
-		try {
-			await describe(job);
-			weight += job.weight;
-			queue.push(job);
-		} catch {
-			retry.push(job);
-		}
-	});
-	const accept = (job, result) => {
-		if (result) results[job.index] = result;
-		else retry.push(job);
-	};
-	const count = chooseReaders(queue.length, weight);
-	const workers = [];
-	if (count) {
-		queue.sort((a, b) => a.weight - b.weight);
-		for (let i = 0; i < count; i++) try {
-			workers.push(startReader(queue, accept));
-		} catch {
-			break;
-		}
-	}
-	readHistory();
-	await Promise.all(workers);
-	await drain(queue, 3, async (job) => accept(job, await read(job)));
-	if (retry.length) {
-		await setTimeout(350);
-		await drain(retry, 3, async (job) => {
-			try {
-				await describe(job);
-				results[job.index] = await read(job);
-			} catch {}
-			if (!results[job.index]) report.unreadable++;
-		});
-	}
-	const links = /* @__PURE__ */ new Map();
-	for (const result of results) {
-		if (!result) continue;
-		report.files.push(...result.files);
-		for (const [file, link] of result.links) links.set(file, link);
-	}
-	linkCodexSpawns(links);
 }
 // server/readers/t3.mjs
 const aliases = {
@@ -2488,8 +2395,173 @@ function readT3(report, path) {
 		if (tasks.length) (report.turnFiles ??= []).push(...tasks);
 	} catch {}
 }
+// server/read-files.mjs
+const mb = 1048576;
+const reader = "agent-wrapped-reader";
+const historyReader = "agent-wrapped-history";
+function workerBudget(cores = availableParallelism(), memory = Math.min(totalmem(), process.constrainedMemory() || 1e400)) {
+	return Math.min(6, cores - 1, Math.floor(memory / (1536 * mb)));
+}
+function readerCount(files, bytes, cores, memory) {
+	const count = Math.min(workerBudget(cores, memory), files, Math.ceil(bytes / (192 * mb)));
+	return count >= 2 ? count : 0;
+}
+async function describe(job) {
+	const { path, provider, source, location } = job;
+	const s = await stat(path);
+	job.key = hash([
+		5,
+		provider,
+		source,
+		path,
+		s.size,
+		s.mtimeMs,
+		s.ctimeMs,
+		...location ? [location] : []
+	].join("/"));
+	job.size = s.size;
+	job.weight = s.size * (/\.zstd?$/i.test(path) ? 4 : 1);
+}
+async function read(job) {
+	try {
+		const links = /* @__PURE__ */ new Map();
+		return {
+			files: await readSession(job.path, job, links),
+			links
+		};
+	} catch {
+		return null;
+	}
+}
+if (parentPort && workerData === reader) parentPort.on("message", async (job) => {
+	if (!job) return parentPort.close();
+	parentPort.postMessage(await read(job));
+});
+if (parentPort && workerData?.type === historyReader) {
+	const history = {};
+	readT3(history, workerData.path);
+	parentPort.postMessage(history);
+}
+async function startHistory(path) {
+	try {
+		if (workerBudget() < 3 || (await stat(path)).size < 64 * mb) return null;
+		const worker = new Worker(new URL(import.meta.url), {
+			workerData: {
+				type: historyReader,
+				path
+			},
+			execArgv: []
+		});
+		return new Promise((resolve) => {
+			worker.once("message", resolve);
+			worker.once("error", () => resolve(null));
+			worker.once("exit", () => resolve(null));
+		});
+	} catch {
+		return null;
+	}
+}
+function startReader(queue, accept) {
+	const worker = new Worker(new URL(import.meta.url), {
+		workerData: reader,
+		execArgv: [],
+		resourceLimits: { maxYoungGenerationSizeMb: 8 }
+	});
+	return new Promise((resolve) => {
+		let current;
+		function next() {
+			current = queue.pop();
+			worker.postMessage(current);
+		}
+		worker.on("message", (result) => {
+			accept(current, result);
+			next();
+		});
+		worker.once("error", () => {});
+		worker.once("exit", () => {
+			if (current) queue.push(current);
+			resolve();
+		});
+		next();
+	});
+}
+async function drain(queue, limit, run) {
+	const take = async () => {
+		while (queue.length) await run(queue.pop());
+	};
+	await Promise.all(Array.from({ length: Math.min(queue.length, limit) }, take));
+}
+async function readFiles(entries, report, readHistory, { chooseReaders = readerCount, onFile, progress } = {}) {
+	const jobs = [...entries].map(([path, meta], index) => ({
+		path,
+		...meta,
+		index
+	}));
+	const results = new Array(jobs.length);
+	const retry = [];
+	const queue = [];
+	const total = jobs.length;
+	let done = 0;
+	progress?.(0, total);
+	let weight = 0;
+	await drain(jobs, 12, async (job) => {
+		try {
+			await describe(job);
+			weight += job.weight;
+			queue.push(job);
+		} catch {
+			retry.push(job);
+		}
+	});
+	function finish(job, result) {
+		if (!result) report.unreadable++;
+		else {
+			results[job.index] = result;
+			if (onFile) for (const file of result.files) onFile(file);
+		}
+		done++;
+		progress?.(done, total);
+	}
+	function accept(job, result) {
+		if (result) finish(job, result);
+		else retry.push(job);
+	}
+	const count = chooseReaders(queue.length, weight);
+	const workers = [];
+	if (count) {
+		queue.sort((a, b) => a.weight - b.weight);
+		for (let i = 0; i < count; i++) try {
+			workers.push(startReader(queue, accept));
+		} catch {
+			break;
+		}
+	}
+	async function readLogs() {
+		await Promise.all(workers);
+		await drain(queue, 3, async (job) => accept(job, await read(job)));
+	}
+	await Promise.all([readLogs(), readHistory()]);
+	if (retry.length) {
+		await setTimeout(350);
+		await drain(retry, 3, async (job) => {
+			try {
+				await describe(job);
+			} catch {
+				return finish(job, null);
+			}
+			finish(job, await read(job));
+		});
+	}
+	const links = /* @__PURE__ */ new Map();
+	for (const result of results) {
+		if (!result) continue;
+		report.files.push(...result.files);
+		for (const [file, link] of result.links) links.set(file, link);
+	}
+	linkCodexSpawns(links);
+}
 // server/scanner.mjs
-async function scan({ expected, locations = [] } = {}) {
+async function scan({ expected, locations = [] } = {}, sink) {
 	const id = await readFile$1(join$1(state, "environment-id"), "utf8").then((s) => s.trim()).catch(() => null);
 	if (expected !== void 0 && expected !== id) throw Error("Environment mismatch");
 	const report = {
@@ -2501,13 +2573,48 @@ async function scan({ expected, locations = [] } = {}) {
 		actions: null,
 		readAt: (/* @__PURE__ */ new Date()).toISOString()
 	};
+	const database = join$1(state, "statev2.sqlite");
+	const history = startHistory(database);
 	const { entries, unreadable, legacy, cascadeArchives, locationStatus } = await inventory(locations);
 	if (locations.length) report.locationStatus = locationStatus;
 	report.cascadeArchives = cascadeArchives;
 	report.unreadable = unreadable;
 	report.legacy = legacy;
-	await readFiles(entries, report, () => readT3(report, join$1(state, "statev2.sqlite")));
+	await readFiles(entries, report, async () => {
+		const rows = await history;
+		if (rows) Object.assign(report, rows);
+		else readT3(report, database);
+	}, sink);
 	return report;
+}
+async function sendScan(options, notify, output = process.stdout) {
+	const stream = createZstdCompress({ params: { [constants.ZSTD_c_compressionLevel]: 1 } });
+	const sending = pipeline(stream.setEncoding("base64"), output, { end: false });
+	async function encode() {
+		let index = 0;
+		stream.write("[");
+		let last = 0;
+		const report = await scan(options, {
+			progress(done, total) {
+				if (!notify || total < 2) return;
+				const now = performance.now();
+				if (done && done !== total && now - last < 300) return;
+				last = now;
+				notify(done, total);
+			},
+			onFile(file) {
+				if (file.events.length < 32) return;
+				stream.write(JSON.stringify(file.events) + ",");
+				file.events = index++;
+			}
+		});
+		stream.end(JSON.stringify(report) + "]");
+	}
+	try {
+		await Promise.all([encode(), sending]);
+	} finally {
+		stream.destroy();
+	}
 }
 async function printScan(options) {
 	const snapshot = await scan(options);
@@ -2521,4 +2628,4 @@ async function printScan(options) {
 	} else process.stdout.write(data);
 }
 if (isMainThread && process.argv[1] && process.argv[1] !== "-" && import.meta.url === pathToFileURL(process.argv[1]).href) await printScan();
-export { claude, codex, codexTokens, format, printScan, scan };
+export { claude, codex, codexTokens, format, printScan, scan, sendScan };
