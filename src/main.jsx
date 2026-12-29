@@ -12,10 +12,9 @@ import { Companion } from './companion/Companion.jsx'
 import { useRecap } from './useRecap.js'
 import { Wordmark, EnvironmentButton, CalendarSettings, Sources, About } from './Controls.jsx'
 import { Mascot } from './Mascot.jsx'
-import { Story, chapters } from './Story.jsx'
+import { Story, chaptersFor } from './Story.jsx'
 
 const chapterMs = 10_000
-const lastChapter = chapters.length - 1
 
 function Cover({ data, start, open }) {
   const [requested, setRequested] = useState(false)
@@ -143,17 +142,18 @@ function Cover({ data, start, open }) {
     </section>
   )
 }
-function Footer({ index, playing, setPlaying, move, open, data }) {
+function Footer({ chapters, index, playing, setPlaying, move, open, data }) {
+  const lastChapter = chapters.length - 1
   return (
     <footer>
       <div className="transport">
         <span className="counter">
-          0{index + 1} / 0{chapters.length}
+          {String(index + 1).padStart(2, '0')} / {String(chapters.length).padStart(2, '0')}
         </span>
         <nav className="progress" aria-label="Recap chapters">
           {chapters.map(({ name }, i) => (
             <button
-              key={i}
+              key={name}
               title={name}
               aria-label={name}
               aria-current={index === i ? 'step' : undefined}
@@ -208,7 +208,14 @@ function Footer({ index, playing, setPlaying, move, open, data }) {
 
 function App() {
   const data = useRecap()
-  const [index, setIndex] = useState(0)
+  const chapters = chaptersFor(data.stats)
+  const lastChapter = chapters.length - 1
+  // Optional chapters come and go when the source selection changes.
+  const [current, setCurrent] = useState('Cover')
+  const index = Math.max(
+    0,
+    chapters.findIndex((c) => c.name === current),
+  )
   const [playing, setPlaying] = useState(false)
   const [modal, open] = useState(null)
   const [hidden, setHidden] = useState(document.hidden)
@@ -231,10 +238,10 @@ function App() {
         )
         return
       }
-      setIndex(next)
+      setCurrent(chapters[next].name)
       setPlaying(auto && next > 0 && next < lastChapter)
     },
-    [data, playing],
+    [data, playing, chapters, lastChapter],
   )
   useEffect(() => {
     function update() {
@@ -259,6 +266,7 @@ function App() {
     const key = (e) => {
       if (
         modal ||
+        e.target.closest?.('dialog') ||
         e.metaKey ||
         e.ctrlKey ||
         e.altKey ||
@@ -279,8 +287,8 @@ function App() {
     return () => window.removeEventListener('keydown', key)
   })
   useEffect(() => {
-    if (!data.loading && !data.stats.sessions && index) move(0)
-  }, [data.loading, data.stats.sessions, index])
+    if (!data.loading && (!data.stats.sessions || !index) && current !== 'Cover') move(0)
+  }, [data.loading, data.stats.sessions, index, current])
   const stage = data.stats.sessions ? index : 0
   return (
     <main
@@ -289,7 +297,9 @@ function App() {
       style={{ '--duration': chapterMs + 'ms' }}
       onTouchStart={(e) => {
         startTouch.current =
-          modal || e.target.closest('input,select,button,a,.scrollable,.dial-hit') ? null : e.touches[0]
+          modal || e.target.closest('dialog,input,select,button,a,.scrollable,.dial-hit,.patchbay')
+            ? null
+            : e.touches[0]
       }}
       onTouchEnd={(e) => {
         const p = startTouch.current,
@@ -318,11 +328,12 @@ function App() {
             />
           </div>
         </header>
-        <div className="viewport" key={stage + (data.focus ?? 'all')} aria-live="polite">
+        <div className="viewport" key={chapters[stage].name + (data.focus ?? 'all')} aria-live="polite">
           {stage === 0 ? (
             <Cover data={data} open={open} start={() => move(1, true)} />
           ) : (
             <Story
+              chapter={chapters[stage]}
               index={stage}
               data={data}
               open={open}
@@ -332,6 +343,7 @@ function App() {
           )}
         </div>
         <Footer
+          chapters={chapters}
           index={stage}
           playing={active}
           setPlaying={setPlaying}
@@ -348,7 +360,7 @@ function App() {
           choose={(name) => {
             setPlaying(false)
             data.setFocus(name)
-            setIndex(0)
+            setCurrent('Cover')
             open(null)
           }}
         />

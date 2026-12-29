@@ -1,4 +1,5 @@
 import { sourcesFor } from './reconcile.js'
+import { agentWork } from './work.js'
 import { tokenKeys } from '../src/data.js'
 
 // Calendar dates, year boundaries and wall-clock hours all use one IANA zone.
@@ -37,7 +38,9 @@ export function recap(snaps, year, zone, focus) {
       files: s.files.filter(only),
       turnFiles: s.turnFiles?.filter(only),
     }))
-    result.focused = report(scoped, year, zone).reports
+    const focused = report(scoped, year, zone)
+    result.focused = focused.reports
+    result.focusedWork = focused.work
   }
   return result
 }
@@ -55,6 +58,7 @@ function report(snapshots, year, zone) {
     agentYears.get(provider).add(y)
   }
   const { canonical, files, covered } = sourcesFor(snapshots)
+  const { visits, work } = agentWork(files, year, stamp)
   const metered = new Set(),
     firstSeen = new Map()
   for (const [time, session] of canonical.values()) {
@@ -70,6 +74,9 @@ function report(snapshots, year, zone) {
           firstSeen.set(session, Math.min(time, firstSeen.get(session) ?? Infinity))
       }
   const dailySessions = new Set()
+  for (const rows of visits.values())
+    for (const [time, session] of rows)
+      firstSeen.set(session, Math.min(time, firstSeen.get(session) ?? Infinity))
   const actions = new Set()
   const reports = []
   for (const snap of snapshots) {
@@ -106,6 +113,7 @@ function report(snapshots, year, zone) {
       agent.sources.add(source)
     }
     for (const file of files.get(snap)) {
+      if (file.source === 't3:tasks') continue
       const agent = (stats.agents[file.provider] ??= {
         sessions: 0,
         measured: 0,
@@ -119,6 +127,13 @@ function report(snapshots, year, zone) {
       })
       if (!file.source?.startsWith('t3:') && file.source !== 'editor:other') agent.files++
       agent.undated += file.undated ?? 0
+
+      for (const [start, end] of file.spans || []) {
+        remember(file.provider, Number(stamp(start).slice(0, 4)))
+        remember(file.provider, Number(stamp(end - 1).slice(0, 4)))
+      }
+      for (const [time, session] of visits.get(file) || [])
+        visit(agent, session, stamp(time), 'unknown', file.source)
 
       for (const event of file.events) {
         const [time, session, id, model] = event
@@ -214,6 +229,7 @@ function report(snapshots, year, zone) {
   const newestFirst = (set) => Array.from(set).sort((a, b) => b - a)
   return {
     reports,
+    work,
     years: newestFirst(years),
     agentYears: Object.fromEntries(
       Array.from(agentYears, ([name, dates]) => [name, newestFirst(dates)]),

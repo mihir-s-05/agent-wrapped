@@ -1,7 +1,16 @@
 import { readFile, basename } from '#reader-io'
 // A small interchange format for tools without a native reader. Read named
 // metadata fields only. Never try to find usage inside a message or tool output.
-import { count, goodTime, inputParts, logRecords, numericTime, saveUsage } from './common.mjs'
+import {
+  count,
+  goodTime,
+  inputParts,
+  logRecords,
+  numericTime,
+  recordHandoff,
+  recordSpan,
+  saveUsage,
+} from './common.mjs'
 
 function parts(u) {
   if (!u || typeof u !== 'object') return null
@@ -44,8 +53,10 @@ export async function records(path, file) {
     for (const row of entries) {
       if (!row || typeof row !== 'object') continue
       const session = row.sessionId ?? row.session_id ?? row.conversation_id
+      const start = numericTime(row.startedAt ?? row.started_at)
+      const end = numericTime(row.completedAt ?? row.completed_at ?? row.endedAt)
       const time = numericTime(
-        row.timestamp ?? row.created_at ?? row.createdAt ?? row.created ?? row.time,
+        row.timestamp ?? row.created_at ?? row.createdAt ?? row.created ?? row.time ?? end,
       )
       const usage = parts(row.usage ?? row)
       // Session-only entries need an explicit identity. A random JSON file
@@ -56,7 +67,11 @@ export async function records(path, file) {
         continue
       }
       const request = row.requestId ?? row.request_id ?? row.response_id ?? row.id
-      saveUsage(file, time, session || fallback, request, row.model ?? row.modelId, usage)
+      const model = row.model ?? row.modelId
+      recordSpan(file, session || fallback, request, start, end)
+      if (row.parentModel && request)
+        recordHandoff(file, goodTime(end) ? end : time, request, row.parentModel, model)
+      saveUsage(file, time, session || fallback, request, model, usage)
     }
   }
 }

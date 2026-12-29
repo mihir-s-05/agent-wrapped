@@ -351,8 +351,8 @@ function Picker({ connection }) {
                     {ready.length === 1 ? 'device' : 'devices'} to the recap tab at <b>{origin}</b>?
                   </p>
                   <p>
-                    Includes activity times, counts, agent and model names, and hashed IDs. Messages,
-                    paths and device names stay here.
+                    Includes activity times, counts, agent and model names, task outcomes and hashed IDs.
+                    Messages, paths and device names stay here.
                   </p>
                   {ready.length < chosen.length && (
                     <p className="device-error">Only successful scans will be included.</p>

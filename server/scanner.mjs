@@ -1,5 +1,5 @@
 // Bundle this entry for SSH and offline exports. All readers use Node built-ins.
-// Only counts, model names, timestamps and opaque identifiers leave the scanner.
+// Only usage metadata, task outcomes and opaque identifiers leave the scanner.
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib'
 import { format } from './catalog.js'
 import { state, inventory } from './inventory.mjs'
 import { hash } from './readers/common.mjs'
-import { readSession } from './readers/session.mjs'
+import { readSession, linkCodexSpawns } from './readers/session.mjs'
 import { readT3 } from './readers/t3.mjs'
 export { codex, claude, codexTokens } from './readers/session.mjs'
 
@@ -32,6 +32,7 @@ export async function scan({ expected, locations = [] } = {}) {
   report.unreadable = unreadable
   report.legacy = legacy
   const retry = []
+  const links = new Map()
   async function worker(queue, firstPass) {
     while (queue.length) {
       const [path, { provider, source, location }] = queue.pop()
@@ -49,7 +50,7 @@ export async function scan({ expected, locations = [] } = {}) {
             ...(location ? [location] : []),
           ].join('/'),
         )
-        report.files.push(...(await readSession(path, { key, provider, source, location })))
+        report.files.push(...(await readSession(path, { key, provider, source, location }, links)))
       } catch {
         // A writer can briefly hold an exclusive lock, especially on Windows.
         // Retry only failed paths, keeping successfully read sessions intact.
@@ -64,6 +65,7 @@ export async function scan({ expected, locations = [] } = {}) {
     await new Promise((resolve) => setTimeout(resolve, 350))
     await Promise.all(Array.from({ length: 3 }, () => worker(retry, false)))
   }
+  linkCodexSpawns(links)
   readT3(report, join(state, 'statev2.sqlite'))
   return report
 }

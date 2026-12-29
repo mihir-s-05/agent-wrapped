@@ -558,6 +558,15 @@ export function About({ onClose }) {
         prompts and agent replies don’t count as your messages. Token totals also include supported
         sessions outside T3.
       </p>
+      <p>
+        Two agents running together for 30 minutes add one agent-hour. We use turns with a recorded start
+        and end. Turns over three hours can include long waits, so they count toward peak overlap but
+        stay out of the hour totals.
+      </p>
+      <p>
+        A handoff means one model assigned a task to a different model. Failed and cancelled tasks count
+        as assignments. Your title comes from the activity in this recap.
+      </p>
       {hosted ? (
         <>
           <p>

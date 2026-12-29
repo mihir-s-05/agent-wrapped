@@ -1,6 +1,15 @@
 import { basename, dirname, join, readFile, readdir } from '#reader-io'
 import { fx, augment, devin, junie, buddy } from './additional.mjs'
-import { goodTime, inputParts, logRecords, numericTime, observe, parse, saveUsage } from './common.mjs'
+import {
+  goodTime,
+  inputParts,
+  logRecords,
+  numericTime,
+  observe,
+  parse,
+  recordSpan,
+  saveUsage,
+} from './common.mjs'
 import { kiroHistory, openMessage } from './databases.mjs'
 
 const stem = (p) => basename(p).replace(/(?:\.settings)?\.jsonl?(?:\..*)?$/i, '')
@@ -218,7 +227,8 @@ function grok(file, r, ctx) {
     const id = r.sessionId || ctx.id
     const turns = (r.turns || []).filter((t) => t?.endedAt || t?.startedAt)
     if (turns.length)
-      for (const t of turns)
+      for (const t of turns) {
+        recordSpan(file, id, t.turnId ?? t.turnNumber, numericTime(t.startedAt), numericTime(t.endedAt))
         grokUsage(
           file,
           t.usage ?? t,
@@ -227,6 +237,7 @@ function grok(file, r, ctx) {
           t.turnId ?? t.turnNumber ?? t.endedAt,
           t.modelId,
         )
+      }
     else if (r.session) {
       grokUsage(
         file,

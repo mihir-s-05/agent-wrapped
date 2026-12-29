@@ -1,10 +1,12 @@
 # ![Agent Wrapped](docs/banner.png)
 
-Find your most-used coding agent, longest streak and busiest hour. Agent Wrapped turns a calendar year of session history into an interactive recap and a shareable card.
+How many agents did you have running at once? Agent Wrapped turns a calendar year of coding sessions into an interactive recap. Zoom in on your busiest moment, see which models passed work to each other and find out how many agent-hours fit into a day.
 
 **[Open Agent Wrapped](https://mihir-s-05.github.io/agent-wrapped/)** · [Download the local app](https://mihir-s-05.github.io/agent-wrapped/Agent-Wrapped.zip)
 
 Choose **Make my recap → Find my agents** to scan this computer for [supported agents](docs/sources.md), including Claude Code, Codex, GitHub Copilot and Cursor. You can also choose files in the browser or try **Play demo**.
+
+The last two chapters give you a title based on your own activity and a card you can save in light or dark mode. The timeline, agent-hours and handoffs appear when your logs support them. If you have an older `.awr` file, rescan with the latest companion or scanner for the new details.
 
 **Use T3 Code?** The companion lists all the environments linked to this computer. Pick the ones you want to scan over SSH. Each scan checks the agents’ own session folders, including sessions you started outside T3. You can also pick Tailscale computers. A single computer needs no T3 account.
 

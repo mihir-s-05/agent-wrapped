@@ -96,7 +96,7 @@ function Help() {
         <pre>node scanner.mjs --save</pre>
         <p>
           Open the resulting <code>agent-wrapped.awr</code> file here. It contains usage counts, model
-          names, timestamps and hashed identifiers. Keep it private.
+          names, timestamps, task outcomes and hashed IDs. Keep it private.
         </p>
       </details>
       <details>

@@ -1,7 +1,7 @@
 import { format } from '../../server/catalog.js'
 import { excluded, fileType, sourceFor } from '../../server/formats.js'
 import { validate } from '../../server/snapshot.js'
-import { readSession } from '../../server/readers/session.mjs'
+import { readSession, linkCodexSpawns } from '../../server/readers/session.mjs'
 import { readT3 } from '../../server/readers/t3.mjs'
 import { unpack, uid } from '../scanFile.js'
 import { closeDatabase, files, hash, openDatabase, chunks } from './reader-io.js'
@@ -115,7 +115,11 @@ async function detect(path) {
     const sample = Array.isArray(r) ? r[0] : (r.records?.[0] ?? r)
     const usage = sample?.usage ?? sample
     if (
-      (sample?.timestamp || sample?.created_at || sample?.time) &&
+      (sample?.timestamp ||
+        sample?.created_at ||
+        sample?.time ||
+        sample?.completedAt ||
+        sample?.completed_at) &&
       (usage.totalTokens != null ||
         usage.total_tokens != null ||
         usage.inputTokens != null ||
@@ -125,7 +129,7 @@ async function detect(path) {
   }
   if (name === 'events.jsonl' && parts.includes('session-state')) return 'copilot'
 }
-const hasDates = (f) => f.events.length || f.observations?.length
+const hasDates = (f) => f.events.length || f.observations?.length || f.spans?.length
 const hasActivity = (snap) => snap.files.some(hasDates) || snap.turnFiles?.some(hasDates)
 const database = /\.(db|vscdb|sqlite3?)$/i
 
@@ -147,6 +151,7 @@ export async function importFiles({ inputs, provider, mode = 'native' }, progres
     paths.push(path)
   }
   const keys = []
+  const links = new Map()
   try {
     for (const [i, path] of paths.entries()) {
       const input = files.get(path)
@@ -182,7 +187,12 @@ export async function importFiles({ inputs, provider, mode = 'native' }, progres
         if (detected === 't3') {
           const scan = emptyScan('t3-' + key)
           readT3(scan, path)
-          if (hasActivity(scan) || scan.activity?.length || scan.actions?.length)
+          if (
+            hasActivity(scan) ||
+            scan.activity?.length ||
+            scan.actions?.length ||
+            scan.turnFiles?.some((f) => f.handoffs?.length)
+          )
             scans.push({ scan, kind: 'T3 Code', name: input.name })
           else skipped++
           continue
@@ -196,7 +206,9 @@ export async function importFiles({ inputs, provider, mode = 'native' }, progres
           skipped++
           continue
         }
-        const result = (await readSession(path, { key, provider: agent, source })).filter(hasDates)
+        const result = (await readSession(path, { key, provider: agent, source }, links)).filter(
+          hasDates,
+        )
         if (!result.length) {
           skipped++
           continue
@@ -214,6 +226,7 @@ export async function importFiles({ inputs, provider, mode = 'native' }, progres
     files.clear()
   }
   if (summary.files.length) {
+    linkCodexSpawns(links)
     const key = uid(keys.sort().join('.'))
     summary.id = 'logs-' + key
     const name =

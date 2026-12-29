@@ -2,11 +2,12 @@ import { gzip } from 'node:zlib'
 import { promisify } from 'node:util'
 import { website } from './assets.js'
 import { calendar, recap } from './calendar.js'
+import { clipSpans, yearWindow } from './work.js'
 import { scanHost, safeError } from './collect.js'
 import { matchRoute } from './discovery.js'
 import { sourcesFor } from './reconcile.js'
 import { format, validId } from './catalog.js'
-import { validate } from './snapshot.js'
+import { validate, sessionProviders } from './snapshot.js'
 import { summarize } from '../src/data.js'
 
 const compress = promisify(gzip)
@@ -49,6 +50,7 @@ export function deviceList({ environments, routes, links, tailscale }) {
 export function publicScan(scan, year, zone, allYears = false) {
   if (!Number.isInteger(year) || year < 2000 || year > 2099) throw Error('Invalid year')
   const stamp = calendar(zone)
+  const window = yearWindow(year, stamp)
   const include = ([time]) => allYears || stamp(time).startsWith(year + '-')
   // Reconcile the full history before trimming. A higher priority native
   // report in December can supersede a delayed mirror logged in January.
@@ -62,7 +64,9 @@ export function publicScan(scan, year, zone, allYears = false) {
       const observations = (file.observations || []).filter(
         (e) => include(e) && !resolution?.covered(file, e[1], false),
       )
-      if (!events.length && !observations.length) return []
+      const spans = allYears ? file.spans : clipSpans(file.spans, window)
+      const handoffs = file.handoffs?.filter(include)
+      if (!events.length && !observations.length && !spans?.length && !handoffs?.length) return []
       return [
         {
           key: String(++next).padStart(20, '0'),
@@ -70,6 +74,8 @@ export function publicScan(scan, year, zone, allYears = false) {
           source: file.source,
           events,
           observations,
+          ...(spans?.length ? { spans } : {}),
+          ...(handoffs?.length ? { handoffs } : {}),
           invalid: file.invalid,
           inconsistent: file.inconsistent,
           approximate: file.approximate,
@@ -114,7 +120,7 @@ export async function prepareDevice({ local, id, route, os, year, zone, allYears
     throw Error(safeError(e, !!target))
   }
   const clean = publicScan(scan, year, zone, allYears === true)
-  const agents = [...new Set([...clean.files, ...clean.turnFiles].map((f) => f.provider))]
+  const agents = sessionProviders(clean)
   if (!agents.length) {
     const summary = recap([scan], year, zone)
     if (summary.years.length)

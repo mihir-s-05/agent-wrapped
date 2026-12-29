@@ -535,7 +535,7 @@
     opacity: 0;
   }
 }
-.chapter-8 h2 {
+.chapter-keepsake h2 {
   font-size: min(9cqw, 18cqh);
 }
 .end-actions {
@@ -856,5 +856,94 @@
   70%,
   77% {
     transform: translateX(-43px);
+  }
+}
+
+.chapter-keepsake .chapter-copy {
+  gap: min(3.5cqh, 2cqw);
+}
+.chapter-keepsake .chapter-copy h2 {
+  font-size: min(8.1cqw, 16.6cqh);
+}
+.chapter-keepsake .mode-toggle svg {
+  height: 1.1em;
+  width: 1.1em;
+}
+.chapter-keepsake .end-actions {
+  gap: min(1.8cqw, 1.35em);
+  position: relative;
+}
+.chapter-keepsake .primary {
+  font-size: clamp(15px, 1.8cqw, 32px);
+  gap: 0.55em;
+}
+.keepsake {
+  color: var(--ink);
+  cursor: zoom-in;
+  letter-spacing: normal;
+}
+.card-status {
+  position: absolute;
+  top: calc(100% + 0.55em);
+  font-size: clamp(13px, 1.15cqw, 20px);
+  font-weight: 640;
+}
+.card-preview {
+  width: min(96vw, 64vh);
+}
+.card-preview .dialog-body {
+  padding: 1rem;
+}
+.card-preview svg[role='img'] {
+  width: 100%;
+  border: 1.5px solid var(--ink);
+}
+@media (max-aspect-ratio: 1/1), (max-width: 720px) and (orientation: portrait) {
+  .chapter-keepsake {
+    grid-template-rows: 38% 62%;
+  }
+  .chapter-keepsake .chapter-copy {
+    gap: min(3.3cqw, 1.5cqh);
+  }
+  .chapter-keepsake .chapter-copy h2 {
+    font-size: min(10.6cqw, 6.5cqh);
+  }
+  .chapter-keepsake .chapter-copy h2 br {
+    display: none;
+  }
+  .chapter-keepsake .chapter-copy h2 em {
+    margin-left: 0;
+  }
+  .chapter-keepsake .chapter-copy p {
+    font-size: min(4.5cqw, 2.8cqh);
+  }
+  .chapter-keepsake .keepsake {
+    width: min(80cqw, 43cqh);
+  }
+  .chapter-keepsake .end-actions {
+    gap: 3.2cqw;
+  }
+  .chapter-keepsake .end-actions button {
+    font-size: min(4.1cqw, 2.55cqh);
+    gap: 0.32em;
+  }
+  .chapter-keepsake .primary {
+    padding-inline: 1em;
+  }
+  .card-status {
+    left: 0;
+    right: 0;
+    font-size: min(3.7cqw, 2.2cqh);
+  }
+}
+@media (max-height: 570px) and (orientation: landscape) {
+  .chapter-keepsake .end-actions button {
+    font-size: clamp(11px, 4.1cqh, 16px);
+  }
+  .chapter-keepsake .chapter-copy h2 {
+    font-size: min(8.1cqw, 14.8cqh);
+  }
+  .card-status {
+    font-size: clamp(10px, 3.2cqh, 13px);
   }
 }

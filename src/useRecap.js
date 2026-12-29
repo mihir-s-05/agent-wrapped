@@ -48,9 +48,9 @@ export function useRecap() {
       stale = true
     }
   }, [revision])
-  const allStats = useMemo(() => summarize(result.reports), [result])
+  const allStats = useMemo(() => summarize(result.reports, result.work), [result])
   const stats = useMemo(
-    () => (result.focused ? summarize(result.focused) : allStats),
+    () => (result.focused ? summarize(result.focused, result.focusedWork) : allStats),
     [result, allStats],
   )
   const loading = busy || loaded !== revision || active.some((s) => s.loading && !s.info)

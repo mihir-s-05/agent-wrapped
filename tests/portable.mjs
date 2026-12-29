@@ -195,6 +195,9 @@ export async function checkPortable(files) {
       sessionId: 'external',
       timestamp: event.timestamp,
       requestId: 'a',
+      startedAt: '2026-01-01T06:59:47Z',
+      completedAt: event.timestamp,
+      parentModel: 'planner',
       inputTokens: 91,
       outputTokens: 35,
       model: 'example',
@@ -221,6 +224,9 @@ export async function checkPortable(files) {
     assert.equal(result.focused[0].sessions, 1)
     assert.equal(result.focused[0].rows[0].tokens, 238)
     assert.equal(result.focused[0].rows[0].unclassifiedTokens, 112)
+    assert.equal(result.focusedWork.time.totalMs, 12000)
+    assert.equal(result.focusedWork.time.peak.count, 1)
+    assert.equal(result.focusedWork.handoffs.total, 2)
     await assert.rejects(post('read', { id, add: { ...add, path: doc } }), /already includes/)
     await assert.rejects(post('read', { id, add: { ...add, path: '~/missing' } }), /open this location/)
     const fresh = await post('read', { id })
@@ -309,7 +315,7 @@ export async function checkPortable(files) {
       process.platform,
       process.version,
       'passed',
-      'stateless scans, tab isolation, time zones, import, custom agents, deduplication and removal',
+      'stateless scans, tab isolation, time zones, import, custom agents, timing, handoffs, deduplication and removal',
     ].join(' ')
   } finally {
     await tab?.terminate()

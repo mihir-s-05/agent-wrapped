@@ -12,6 +12,17 @@ An agent is the app that ran a session. The model is what answered a request. Fo
 - The scanner uses recorded T3 turn usage when it cannot find token counts for the linked native session. It ignores daily T3 token rollups and context-window sizes. For unlinked turns it skips the fallback when that provider already has direct token records. Missing logs, incomplete histories and unlinked sessions can leave gaps. Use your provider’s billing page for charges.
 - **Activity** counts human messages, threads and completed actions in T3 Code. Scheduled messages, replies from agents and imported messages without a T3 run are excluded. File edits count operations. For a single agent or a computer with no T3 activity, you’ll see the busiest weekdays instead. If the whole selection lacks token counts, the clock uses the first recorded activity of each session that year.
 
+## Agent time and handoffs
+
+The scanner uses recorded turn boundaries or an end time with a duration. T3 Code, Codex, Claude Code, GitHub Copilot, OpenCode, Kilo, Grok and custom exports can supply timing data. Coverage varies by log format and version. A gap between two messages tells us nothing about how long the agent ran.
+
+- **Concurrency** counts distinct sessions with a turn open at the same instant, across all selected computers. Two sessions of the same app count separately. The timeline combines overlapping turns in one session. A turn ending exactly when another starts adds no overlap. Turns can include time waiting for tools or approval.
+- **Agent-hours** adds the time for each session. Two agents running together for 30 minutes add one agent-hour and 30 minutes of elapsed time. Turns over three hours can include a computer left asleep. They appear in the overlap chart and stay out of the hour totals. The scanner checks the original duration before clipping to the selected year. It splits overnight work at local midnight and accounts for daylight saving changes.
+- **Handoffs** counts tasks sent between different models. T3 records link each subagent to its parent run. The scanner uses the executed model when available, otherwise the assigned model. Completed, interrupted, failed and cancelled tasks count as assignments. Only successful completions contribute to the completed count. Unfinished tasks and switches within a conversation don’t count.
+- A native **Codex** handoff needs a child session with an explicit parent link, a single timed parent turn at the moment of delegation and a model for both turns. The first closed child turn supplies the outcome. A matching T3 native task counts once. A custom export can also identify a handoff. The date comes from the task’s end, or the request timestamp for an export without an end time. Filtering by agent uses the sending app.
+
+The title uses your own recap. For example, eight or more simultaneous sessions earn **Air Traffic Controller**. No comparison with other users is required.
+
 ## Where the scanner looks
 
 The app checks 36 local history sources. Some only supply dates. For a client marked **T3 Code only**, the app can read saved T3 turns and any usage the client passed to T3. The catalog also has a catch-all for other ACP clients. A custom T3 provider label is resolved using its registry ID when available.

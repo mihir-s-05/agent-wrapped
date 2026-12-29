@@ -24,6 +24,7 @@ for (const file of [
   'server/companion.js',
   'server/collect.js',
   'server/calendar.js',
+  'server/work.js',
   'server/formats.js',
   'server/snapshot.js',
   'server/reconcile.js',

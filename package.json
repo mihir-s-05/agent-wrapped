@@ -9,7 +9,7 @@
     "scanner": "rolldown server/scanner.mjs --platform node --format esm --file dist/scanner.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "banner": "node scripts/banner.mjs",
-    "test": "node --test tests/calendar.test.js tests/scan.test.js tests/harnesses.test.js tests/companion.test.js",
+    "test": "node --test tests/calendar.test.js tests/scan.test.js tests/harnesses.test.js tests/companion.test.js tests/work.test.js",
     "test:ui": "npm run build && node tests/browser.mjs",
     "test:package": "npm run package && node tests/portable.mjs",
     "format:check": "prettier --check .",

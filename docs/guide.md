@@ -39,7 +39,7 @@ For a log the site doesn’t recognize, use **Add agent**, choose the agent and 
 
 1. In **Files → Scan a computer offline**, download [scanner.mjs](https://mihir-s-05.github.io/agent-wrapped/scanner.mjs).
 2. On each computer with session logs, run `node scanner.mjs --save` in the download folder with Node.js 22.16 or newer. The scanner writes `agent-wrapped.awr` there. Move or rename an older export first.
-3. Open the `.awr` files together on the website. Keep them private. They contain timestamps, model names, counts and hashed IDs.
+3. Open the `.awr` files together on the website. Keep them private. They contain timestamps, turn durations, model names, counts, task outcomes and hashed IDs.
 
 You can also open these files in the [local app](https://mihir-s-05.github.io/agent-wrapped/Agent-Wrapped.zip).
 
@@ -64,8 +64,11 @@ For a custom agent, use a JSON array or a JSONL file with one record per line. I
 ```json
 {
   "timestamp": "2025-11-15T22:30:00+01:00",
+  "startedAt": "2025-11-15T22:29:40+01:00",
+  "completedAt": "2025-11-15T22:30:00+01:00",
   "sessionId": "chat-1",
   "requestId": "call-1",
+  "parentModel": "planner",
   "model": "example",
   "inputTokens": 120,
   "outputTokens": 40
@@ -74,19 +77,27 @@ For a custom agent, use a JSON array or a JSONL file with one record per line. I
 
 You can use `totalTokens` in place of the input and output fields. With just a timestamp and session ID the session counts toward active days and streaks.
 
+The timing and handoff fields are optional. Provide `startedAt` and `completedAt` together for a measured turn. Include `parentModel` only when it delegated the request to `model`. Each handoff needs a unique `requestId`. In this example the planner sent one task to the example model, which ran for 20 seconds.
+
 ## Play your recap
 
 Click **Play my recap** to start. Each chapter stays up for ten seconds. Use the arrows, the progress bar or a swipe to jump ahead or go back. Press Space to pause or resume when focus is outside the controls. Opening a picker or switching tabs pauses the recap. The final card stays on screen until you choose **Replay** or return home.
 
 - Open **Agents** at the top. **Your year** shows what the selected computers recorded. **Supported** lists the readers, including clients that need T3 Code. Search by app or model and open an entry to see which computers ran it. Choose **View recap** for that agent alone. Choose **Back to all agents** to clear the filter.
 - On the record, switch between tokens and sessions. Tap the disc to go to the next agent. Try picking a month, clicking a calendar date or dragging the clock.
-- For a recording, check **Hide device names in the recap** in the environment picker. The last chapter saves a PNG with the chosen time zone. It always leaves out computer names and session IDs.
+- **Concurrency** shows the first moment when the most sessions overlapped. Pick a bar or a session number for its duration. Use the magnifier to switch between the peak and the full turns.
+- **Agent-hours** ranks days by total agent time. Choose a day to see how many sessions contributed. **Full year** also shows how much time passed if you count each overlap just once.
+- **Handoffs** connects the model that sent each task to the one it selected. Choose a connection or use the menu to see a pair’s count and how many tasks finished successfully, where recorded.
+- **Personality** gives you a title and the reason behind it. Your title can change when you pick a different year, time zone, computer or agent.
+- **Keepsake** lets you preview a light or dark card. **Save card** downloads a 1440 × 1800 PNG. **Copy image** puts it on the clipboard in browsers that support image copying. The card shows the time zone and omits computer names, file paths and session IDs. To record the whole recap, check **Hide device names in the recap** in the environment picker.
+
+The timing and handoff chapters need [specific records](sources.md#agent-time-and-handoffs). Older scans still open. Run the latest scanner or companion to pick up details missing from an old scan. When opening native Codex logs in the browser, select parent and child files together. **Play demo** lets you try all the chapters with sample data.
 
 ## Privacy
 
-The local server listens on IPv4 loopback. The site bundles its fonts and logos. Reading T3 links and Tailscale status uses their installed clients. Remote collection sends the scanner over SSH and returns timestamps, opaque identifiers, model names and counts. It leaves session files alone and installs nothing remotely. The scanner uses T3 settings to look up the client ID for custom ACP instances. It does not export settings, credentials, prompts, replies, file contents or tool arguments.
+The local server listens on IPv4 loopback. The site bundles its fonts and logos. Reading T3 links and Tailscale status uses their installed clients. Remote collection sends the scanner over SSH and returns timestamps, opaque identifiers, model names, task outcomes and counts. It leaves session files alone and installs nothing remotely. The scanner uses T3 settings to look up the client ID for custom ACP instances. It does not export settings, credentials, prompts, replies, file contents or tool arguments.
 
-The companion keeps results in memory. The two windows verify each other’s origin, then use a private browser channel. The companion sends the approved activity times, counts, agent and model names, and hashed identifiers directly to the recap tab. The tab clears its data when you reload. GitHub receives no scan results.
+The companion keeps results in memory. The two windows verify each other’s origin, then use a private browser channel. The companion sends the approved activity times, counts, agent and model names, task outcomes and hashed identifiers directly to the recap tab. The tab clears its data when you reload. GitHub receives no scan results.
 
 The local app keeps each recap in its own tab. The server holds data only while answering a request. Imported scans and manual entries stay in the browser. **Environments → Clear recap → Clear now** discards the results, added paths, imports, manual entries and your device selections. Closing the tab has the same effect. Reloading starts a fresh scan with the current year and device time zone.
 

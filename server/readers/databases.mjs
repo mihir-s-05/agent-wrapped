@@ -6,6 +6,7 @@ import {
   numericTime,
   observe,
   parse,
+  recordSpan,
   saveUsage,
   tables,
   withDatabase,
@@ -27,9 +28,17 @@ function select(db, table, keys) {
 }
 export function openMessage(file, m) {
   const u = m.tokens
-  if (!u || m.role !== 'assistant') return
+  if (m.role !== 'assistant') return
   const model = m.modelID ?? m.model?.id ?? m.modelId ?? (typeof m.model === 'string' ? m.model : null)
   const session = m.sessionID ?? m.session_id ?? m.sessionId
+  recordSpan(
+    file,
+    session,
+    m.id,
+    numericTime(m.time?.created ?? m.time_created),
+    numericTime(m.time?.completed ?? m.end),
+  )
+  if (!u) return
   saveUsage(
     file,
     numericTime(m.time?.created ?? m.time_created ?? m.time?.completed),
@@ -48,12 +57,14 @@ function opencode(db, file, available) {
     const time = cols.has('time_created') ? 'time_created' : 'NULL'
     const rows = db.prepare(`SELECT id, session_id,${time} as time_created,
    COALESCE(json_extract(data,'$.modelID'),json_extract(data,'$.model.id'),json_extract(data,'$.modelId')) AS model,
-   json_extract(data,'$.time.created') AS start,json_extract(data,'$.tokens') AS usage
+   json_extract(data,'$.time.created') AS start,json_extract(data,'$.time.completed') AS end,
+   json_extract(data,'$.tokens') AS usage
    FROM ${name} WHERE json_valid(data) AND ${kind}='assistant'`)
     for (const r of rows.iterate()) {
       const at = numericTime(r.start ?? r.time_created)
       if (!r.usage) {
         observe(file, at, r.session_id, r.model)
+        recordSpan(file, r.session_id, r.id, at, numericTime(r.end))
         continue
       }
       openMessage(file, {

@@ -4,6 +4,7 @@ import { validLocation } from './formats.js'
 const fingerprint = (s) => typeof s === 'string' && /^[a-zA-Z0-9_-]{20}$/.test(s)
 const validNumber = (n) => Number.isSafeInteger(n) && n >= 0
 const validTime = (t) => validNumber(t) && t >= 946684800000 && t < 4102444800000
+const model = (s) => typeof s === 'string' && s.length > 0 && s.length <= 180 && !/[\0-\x1f]/.test(s)
 export class LocationError extends Error {}
 export function validEntry(item) {
   return (
@@ -69,6 +70,29 @@ export function validate(snapshot) {
       !knownProvider(f.provider) ||
       typeof f.source !== 'string' ||
       !/^[a-z0-9:-]{1,42}$/.test(f.source) ||
+      (f.spans != null &&
+        (!Array.isArray(f.spans) ||
+          !f.spans.every(
+            (r) =>
+              Array.isArray(r) &&
+              (r.length === 4 || (r.length === 5 && r[4] === 1)) &&
+              validTime(r[0]) &&
+              validTime(r[1]) &&
+              r[0] < r[1] &&
+              fingerprint(r[2]) &&
+              fingerprint(r[3]),
+          ))) ||
+      (f.handoffs != null &&
+        (!Array.isArray(f.handoffs) ||
+          !f.handoffs.every(
+            (r) =>
+              Array.isArray(r) &&
+              (r.length === 4 || (r.length === 5 && [0, 1].includes(r[4]))) &&
+              validTime(r[0]) &&
+              fingerprint(r[1]) &&
+              model(r[2]) &&
+              model(r[3]),
+          ))) ||
       (f.undated != null && !validNumber(f.undated)) ||
       (f.observations != null &&
         (!Array.isArray(f.observations) ||
@@ -101,6 +125,10 @@ export function validate(snapshot) {
     }
   }
   return snapshot
+}
+export function sessionProviders(scan) {
+  const files = [...scan.files, ...(scan.turnFiles || [])]
+  return [...new Set(files.filter((f) => f.source !== 't3:tasks').map((f) => f.provider))]
 }
 export function info(snap) {
   if (!snap) return null

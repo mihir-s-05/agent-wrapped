@@ -1,5 +1,5 @@
 import { recap } from '../../server/calendar.js'
-import { info, validEntry, withEntry } from '../../server/snapshot.js'
+import { info, sessionProviders, validEntry, withEntry } from '../../server/snapshot.js'
 import { emptyScan, importFiles } from './imports.js'
 import { uid, unpack } from '../scanFile.js'
 import { demoScan } from './demo.js'
@@ -14,7 +14,7 @@ function update(changed = [], skipped = 0) {
     info: info(scan),
     label: kind,
     name,
-    agents: [...new Set([...scan.files, ...(scan.turnFiles || [])].map((f) => f.provider))],
+    agents: sessionProviders(scan),
   }))
   return { items, changed, skipped }
 }

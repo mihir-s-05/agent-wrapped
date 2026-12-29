@@ -80,7 +80,7 @@ function rank(map) {
 function add(map, k, v) {
   map.set(k, (map.get(k) ?? 0) + v)
 }
-export function summarize(reports) {
+export function summarize(reports, work) {
   const days = new Map(),
     models = new Map(),
     providers = new Map(),
@@ -188,6 +188,8 @@ export function summarize(reports) {
     peak: rank(dates)[0],
   }))
   return {
+    time: work?.time ?? null,
+    handoffs: work?.handoffs ?? { total: 0, pairs: [] },
     tools,
     agents,
     measured,

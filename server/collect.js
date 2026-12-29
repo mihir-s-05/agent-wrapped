@@ -96,7 +96,7 @@ export async function collect({ env, route, locations = [], add }) {
   snap.files.sort((a, b) => a.key.localeCompare(b.key))
   const found = new Map()
   for (const f of snap.files) {
-    if (f.location && (f.events.length || f.observations?.length))
+    if (f.location && (f.events.length || f.observations?.length || f.spans?.length))
       found.set(f.location, (found.get(f.location) ?? 0) + 1)
   }
   snap.locations = paths.map((l) => {

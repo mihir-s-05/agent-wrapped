@@ -18,7 +18,10 @@ const iso = '2026-01-01T07:00:00.000Z'
 const now = Date.parse(iso)
 const shared = 'not part of the recap'
 const lines = (...rows) => rows.map((x) => JSON.stringify(x)).join('\n')
-const stats = (snapshot, year = 2026) => summarize(recap([snapshot], year, zone).reports)
+const stats = (snapshot, year = 2026) => {
+  const { reports, work } = recap([snapshot], year, zone)
+  return summarize(reports, work)
+}
 const editor =
   process.platform === 'darwin'
     ? 'Library/Application Support'
@@ -303,7 +306,7 @@ test('OpenCode v1, v2 and legacy files share request IDs and preserve cache and 
     id: 'a1',
     sessionID: 'main',
     modelID: 'zai/glm-5',
-    time: { created: now },
+    time: { created: now, completed: now + 1500 },
     tokens: { input: 20, cache: { read: 40, write: 4 }, output: 10, reasoning: 6 },
   }
   const dir = '.local/share/opencode'
@@ -315,13 +318,19 @@ test('OpenCode v1, v2 and legacy files share request IDs and preserve cache and 
     db.prepare("INSERT INTO message VALUES('a1','main',?,?)").run(now, JSON.stringify(data))
     db.prepare("INSERT INTO session_message VALUES('v2','other',?,'assistant',?)").run(
       now,
-      JSON.stringify({ tokens: data.tokens, model: { id: 'deepseek/deepseek-v3' } }),
+      JSON.stringify({
+        time: { created: now, completed: now + 500 },
+        tokens: data.tokens,
+        model: { id: 'deepseek/deepseek-v3' },
+      }),
     )
   })
   const s = stats(await scan())
   assert.equal(s.sessions, 2)
   assert.equal(s.total, 160)
   assert.equal(s.duplicates, 1)
+  assert.equal(s.time.totalMs, 2000)
+  assert.equal(s.time.peak.count, 2)
   assert.equal(s.parts.outputTokens, 32)
   assert.deepEqual(
     s.models.map((m) => modelLabel(m.name)),
@@ -358,7 +367,14 @@ test('Grok prefers per-call inference logs to turn and host summaries, Muse time
   )
   await save('.grok/agent-host/sessions/g/usage.json', {
     sessionId: 'g',
-    turns: [{ turnId: 'one', endedAt: iso, usage: { inputTokens: 15, outputTokens: 8 } }],
+    turns: [
+      {
+        turnId: 'one',
+        startedAt: iso,
+        endedAt: now + 1300,
+        usage: { inputTokens: 15, outputTokens: 8 },
+      },
+    ],
   })
   await save(
     '.local/share/muse/sessions/s/session.jsonl',
@@ -387,6 +403,7 @@ test('Grok prefers per-call inference logs to turn and host summaries, Muse time
   })
   const s = stats(await scan())
   assert.equal(s.coverage.grok.tokens, 23)
+  assert.equal(s.time.totalMs, 1300)
   assert.equal(s.coverage.muse.tokens, 117)
   assert.equal(s.coverage.amp.tokens, 32)
   assert.equal(s.duplicates, 2)

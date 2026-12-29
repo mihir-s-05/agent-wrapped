@@ -18,6 +18,31 @@ function record(file, time, session, identity, model, parts) {
   file.events.push([time, sid, hash(prefix + identity), nameOf(model), ...parts])
 }
 
+// Use the same opaque session identity as the token ledger. An interval
+// needs a measured start and finish, never two neighboring messages.
+export function recordSpan(file, session, turn, start, end) {
+  if (!goodTime(start) || !goodTime(end) || start >= end) return
+  const sid = hash(file.provider + '/' + (session || file.key))
+  const key = hash(sid + '/' + (turn ?? [start, end].join('/')))
+  ;(file.spans ??= []).push([start, end, sid, key])
+}
+export function recordHandoff(file, time, task, parent, child, status) {
+  const from = nameOf(parent)
+  const to = nameOf(child)
+  if (
+    !goodTime(time) ||
+    !task ||
+    from === 'unknown' ||
+    to === 'unknown' ||
+    from === to ||
+    /[\0-\x1f]/.test(from + to)
+  )
+    return
+  const row = [time, hash(file.provider + '/task/' + task), from, to]
+  if (status != null) row.push(status === 'completed' ? 1 : 0)
+  ;(file.handoffs ??= []).push(row)
+}
+
 // Skip non-usage lines while they are still bytes. Tool payloads can be many MB.
 async function* logRecords(path, file) {
   let pending = [],
@@ -30,10 +55,18 @@ async function* logRecords(path, file) {
         !prefix.includes('"session_meta"') &&
         !prefix.includes('"turn_context"') &&
         !prefix.includes('"token_usage_record"') &&
+        !prefix.includes('"task_started"') &&
+        !prefix.includes('"task_complete"') &&
+        !prefix.includes('"turn_aborted"') &&
         !buf.includes('"token_count"')
       )
         return
-    } else if (file.source !== 'records' && file.provider === 'claude' && !buf.includes('"usage"'))
+    } else if (
+      file.source !== 'records' &&
+      file.provider === 'claude' &&
+      !buf.includes('"usage"') &&
+      !buf.subarray(0, 250).includes('"turn_duration"')
+    )
       return
     try {
       return JSON.parse(buf.toString('utf8'))

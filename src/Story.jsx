@@ -14,6 +14,7 @@ import { logoPath, integer, compact, percent, dateLabel, modelLabel, providerNam
 import { hosted } from './preferences.js'
 import { Agents } from './Agents.jsx'
 import { ArchiveDisk, Conversation, Coins, Dial, hourLabel, ComputerStack } from './Illustrations.jsx'
+import { Concurrency, Handoffs, AgentHours, Personality } from './WorkStory.jsx'
 import { Keepsake } from './Keepsake.jsx'
 const monthName = (iso) =>
   new Date(iso + '-01T12:00:00Z').toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })
@@ -676,25 +677,26 @@ function Machines({ s, pause, data }) {
     </>
   )
 }
-const parts = [null, Tokens, Agents, Models, Streak, Work, Hours, Machines, Keepsake]
-export const chapters = [
-  'Cover',
-  'Tokens',
-  'Agents',
-  'Models',
-  'Streak',
-  'Activity',
-  'Hours',
-  hosted ? 'Sources' : 'Machines',
-  'Keepsake',
-].map((name, i) => ({
-  name,
-  theme: ['cream', 'cobalt', 'lime', 'lilac', 'coral', 'sun', 'night', 'sky', 'cream'][i],
-}))
-export function Story({ index, data, ...props }) {
-  const Component = parts[index]
+const chapters = [
+  ['Cover', 'cream', null],
+  ['Tokens', 'cobalt', Tokens],
+  ['Agents', 'lime', Agents],
+  ['Models', 'lilac', Models],
+  ['Streak', 'coral', Streak],
+  ['Activity', 'sun', Work],
+  ['Hours', 'night', Hours],
+  [hosted ? 'Sources' : 'Machines', 'sky', Machines],
+  ['Concurrency', 'mint', Concurrency, (s) => s.time?.peak.count > 1],
+  ['Agent-hours', 'sun', AgentHours, (s) => s.time?.totalMs > 0],
+  ['Handoffs', 'orchid', Handoffs, (s) => s.handoffs.total > 0],
+  ['Personality', 'cobalt', Personality],
+  ['Keepsake', 'cream', Keepsake],
+].map(([name, theme, Component, available]) => ({ name, theme, Component, available }))
+export const chaptersFor = (stats) => chapters.filter((c) => !c.available || c.available(stats))
+export function Story({ chapter, index, data, ...props }) {
+  const { Component, name } = chapter
   return (
-    <section className={'stage chapter chapter-' + index}>
+    <section className={'stage chapter chapter-' + index + ' chapter-' + name.toLowerCase()}>
       <Component s={data.stats} data={data} {...props} />
     </section>
   )

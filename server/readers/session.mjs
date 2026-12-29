@@ -6,6 +6,8 @@ import {
   numericTime,
   observe,
   record,
+  recordHandoff,
+  recordSpan,
   logRecords,
   withDatabase,
 } from './common.mjs'
@@ -36,9 +38,88 @@ const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => b[i]
 const plus = (a, b) =>
   Array.from({ length: Math.max(a.length, b.length) }, (_, i) => (a[i] ?? 0) + (b[i] ?? 0))
 const delta = (a, b) => a.map((v, i) => v - (b[i] ?? 0))
-export async function codex(records, file) {
+// This index lives only for the file batch being read. Never send the
+// original thread IDs (or the model history used to resolve them) onward.
+export function linkCodexSpawns(links) {
+  const sessions = new Map(),
+    owners = new Map()
+  // A fork can contain its parent's turns, re-stamped at the time of the
+  // fork. Keep the original copy of a shared Codex turn UUID.
+  const ordered = [...links].sort(([, a], [, b]) => (a.spawned || 0) - (b.spawned || 0))
+  for (const [file, { session, turns, spawned, ancestor }] of ordered) {
+    if (!sessions.has(session)) sessions.set(session, new Map())
+    const index = sessions.get(session)
+    const copies = new Set()
+    for (const turn of turns) {
+      const owner = owners.get(turn.id)
+      if (
+        spawned &&
+        owner &&
+        owner !== session &&
+        (owner === ancestor || /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(turn.id))
+      ) {
+        copies.add(turn.span)
+        continue
+      }
+      owners.set(turn.id, session)
+      index.set(turn.id, turn)
+    }
+    if (copies.size) file.spans = file.spans.filter((row) => !copies.has(row))
+  }
+  for (const [file, { parent, session, spawned }] of links) {
+    if (!parent || !sessions.has(parent) || parent === session) continue
+    const sending = [...sessions.get(parent).values()].filter(
+      (t) => t.start <= spawned && spawned < t.end,
+    )
+    if (sending.length !== 1) continue
+    const first = [...sessions.get(session).values()].sort((a, b) => a.start - b.start)[0]
+    if (!first || first.start < spawned) continue
+    recordHandoff(file, first.end, 'spawn/' + session, sending[0].model, first.model, first.status)
+  }
+}
+
+// Restored histories sometimes stamp a whole batch at its write time.
+// The payload dates are in seconds. Keep the more precise log timestamp
+// only when it agrees, then use the measured duration if one is present.
+function codexInterval(began, payload, loggedEnd, forkedAt) {
+  const recordedStart = numericTime(payload.started_at ?? began?.started)
+  const recordedEnd = numericTime(payload.completed_at)
+  const precise = (recorded, logged) =>
+    !goodTime(recorded) || (goodTime(logged) && Math.abs(recorded - logged) < 1000) ? logged : recorded
+  let start = precise(recordedStart, began?.at)
+  let end = precise(recordedEnd, loggedEnd)
+  const duration = count(payload.duration_ms) && payload.duration_ms > 0 ? payload.duration_ms : 0
+  if (forkedAt) {
+    const second = Math.floor(forkedAt / 1000) * 1000
+    if (recordedStart < second || recordedEnd < second) return
+  }
+  if (duration) {
+    if (
+      goodTime(recordedStart) &&
+      !goodTime(recordedEnd) &&
+      (!goodTime(end) || Math.abs(end - start - duration) >= 1000)
+    )
+      end = start + duration
+    else start = end - duration
+  }
+  if (forkedAt && start < forkedAt) {
+    // A second-resolution start can round down across the spawn instant.
+    if (!goodTime(recordedStart) || start < forkedAt - 1000) return
+    start = forkedAt
+    if (duration) end = start + duration
+  }
+  if (goodTime(start) && goodTime(end) && start < end) return [start, end]
+}
+
+export async function codex(records, file, links) {
+  const starts = new Map()
+  const models = new Map(),
+    turns = []
   let session,
+    parent,
+    ancestor,
     model,
+    forkedAt,
     previous,
     priorSignature,
     ledger = false,
@@ -59,10 +140,38 @@ export async function codex(records, file) {
     if (!p) continue
     if (obj.type === 'session_meta' && !session) {
       session = p.id || p.session_id
-      if (p.forked_from_id || p.source?.subagent?.thread_spawn?.parent_thread_id) anchor = t
+      parent = p.source?.subagent?.thread_spawn?.parent_thread_id
+      ancestor = p.forked_from_id || parent
+      if (ancestor) {
+        anchor = t
+        const created = numericTime(p.timestamp)
+        forkedAt = goodTime(created) ? created : t
+      }
+    }
+    if (obj.type === 'event_msg' && p.type === 'task_started' && p.turn_id) {
+      starts.set(p.turn_id, { at: t, started: p.started_at })
+    }
+    if (obj.type === 'event_msg' && ['task_complete', 'turn_aborted'].includes(p.type)) {
+      const interval = codexInterval(starts.get(p.turn_id), p, t, forkedAt)
+      starts.delete(p.turn_id)
+      if (interval) {
+        const [start, end] = interval
+        recordSpan(file, session, p.turn_id, start, end)
+        if (links && p.turn_id)
+          turns.push({
+            id: p.turn_id,
+            start,
+            end,
+            span: file.spans.at(-1),
+            model: models.get(p.turn_id),
+            status: p.type === 'task_complete' && !p.error ? 'completed' : 'interrupted',
+          })
+      }
+      models.delete(p.turn_id)
     }
     if (obj.type === 'turn_context') {
       flushSamples()
+      if (links && p.turn_id && p.model) models.set(p.turn_id, p.model)
       model = p.model || model
       ledger = false
     }
@@ -141,6 +250,8 @@ export async function codex(records, file) {
     emit(time, last)
   }
   flushSamples()
+  if (links && session && turns.length)
+    links.set(file, { session, parent, ancestor, spawned: forkedAt, turns })
 }
 function claudeParts(u) {
   return [
@@ -153,6 +264,11 @@ function claudeParts(u) {
 export async function claude(records, file) {
   const requests = new Map()
   for await (const r of records) {
+    if (r?.type === 'system' && r.subtype === 'turn_duration' && count(r.durationMs)) {
+      const end = numericTime(r.timestamp)
+      recordSpan(file, r.sessionId, r.uuid, end - r.durationMs, end)
+      continue
+    }
     const m = r?.message,
       u = m?.usage
     if (r?.type !== 'assistant' || !u || m.model === '<synthetic>') continue
@@ -316,12 +432,12 @@ function antigravity(path, file) {
   })
 }
 
-export async function readSession(path, { key, provider, source, location }) {
+export async function readSession(path, { key, provider, source, location }, links) {
   const file = blankFile(key, provider, source, /\.zst(d)?$/.test(path))
   if (location) file.location = location
   if (source === 'records') await records(path, file)
   else if (provider === 'claude') await claude(logRecords(path, file), file)
-  else if (provider === 'codex') await codex(logRecords(path, file), file)
+  else if (provider === 'codex') await codex(logRecords(path, file), file, links)
   else if (source === 'editor:ag-index') antigravityIndex(path, file)
   else if (source === 'editor:ag-cli') {
     for await (const row of logRecords(path, file))

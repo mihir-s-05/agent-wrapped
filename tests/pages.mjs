@@ -70,6 +70,11 @@ async function fixtures() {
           { type: 'session_meta', timestamp: stamp, payload: { id: 'sx' } },
           { type: 'turn_context', timestamp: stamp, payload: { model: 'gpt-5.3-codex' } },
           {
+            type: 'event_msg',
+            timestamp: stamp,
+            payload: { type: 'task_complete', turn_id: 'a', duration_ms: 60000 },
+          },
+          {
             type: 'token_usage_record',
             timestamp: stamp,
             payload: { usage: { input_tokens: 23, output_tokens: 4, cached_input_tokens: 8 } },
@@ -101,7 +106,7 @@ async function fixtures() {
   db.prepare('INSERT INTO orchestration_v2_projection_provider_turns VALUES(?,?,?,?,?,?)').run(
     't',
     'p',
-    stamp,
+    new Date(Date.parse(stamp) - 90000).toISOString(),
     stamp,
     'completed',
     JSON.stringify({
@@ -115,6 +120,12 @@ async function fixtures() {
       model: 'glm-5',
     }),
   )
+  db.exec(`
+    CREATE TABLE orchestration_v2_projection_runs (run_id, provider, payload_json);
+    CREATE TABLE orchestration_v2_projection_subagents (subagent_id, run_id, completed_at, status, payload_json);
+    INSERT INTO orchestration_v2_projection_runs VALUES ('run','glm','{"modelSelection":{"model":"glm-5"}}');
+    INSERT INTO orchestration_v2_projection_subagents VALUES ('child','run','${stamp}','completed','{"model":"gpt-5","result":"never show this prompt"}');
+  `)
   db.close()
   const home = join(root, '.claude', 'projects', 'example')
   await mkdir(home, { recursive: true })
@@ -166,6 +177,8 @@ async function test(browser, url, width, height) {
   }
   try {
     await page.goto(url, { waitUntil: 'networkidle' })
+    assert.equal(await page.title(), 'Agent Wrapped')
+    assert.equal(await page.locator('vite-error-overlay').count(), 0)
     await button('Make my recap').waitFor()
     await shot('cover')
     assert.deepEqual(errors, [])
@@ -174,6 +187,83 @@ async function test(browser, url, width, height) {
     await page.context().setOffline(true)
     await button('Play demo').click()
     await button('Pause recap').click()
+    await button('Concurrency').click()
+    const before = await page.locator('.lane-detail').innerText()
+    await button('Next session').click()
+    assert.notEqual(await page.locator('.lane-detail').innerText(), before)
+    await page.locator('.lanes button').last().click()
+    assert.equal(await page.locator('.lanes button').last().getAttribute('aria-pressed'), 'true')
+    const zoom = page.locator('.zoom-time')
+    const original = await zoom.getAttribute('aria-label')
+    await zoom.click()
+    assert.notEqual(await zoom.getAttribute('aria-label'), original)
+    await zoom.click()
+    await page.getByLabel('Choose session', { exact: true }).selectOption({ index: 9 })
+    assert.match(await page.locator('.lane-detail').innerText(), /^10 /)
+    await page.getByLabel('Choose session', { exact: true }).selectOption({ index: 0 })
+    await shot('concurrency')
+    await button('Agent-hours').click()
+    await button('Full year').click()
+    await page
+      .locator('.chapter-copy')
+      .getByText(/overlaps counted once/)
+      .waitFor()
+    await page.getByLabel('Days by agent time').selectOption({ index: 6 })
+    assert.equal(await page.locator('.timesheet button').nth(1).getAttribute('aria-pressed'), 'true')
+    await shot('time')
+    await button('Handoffs').click()
+    const pair = await page.locator('.chapter-copy p').innerText()
+    await button('Next model pair').click()
+    assert.notEqual(await page.locator('.chapter-copy p').innerText(), pair)
+    await page.getByLabel('Choose model pair', { exact: true }).selectOption({ index: 0 })
+    assert.equal(await page.locator('.chapter-copy p').innerText(), pair)
+    const target = page.getByRole('button', { name: /^Tasks to / }).nth(1)
+    await target.click()
+    assert.equal(await target.getAttribute('aria-pressed'), 'true')
+    const topPair = page.getByRole('button', { name: /^Tasks to / }).first()
+    await topPair.focus()
+    await page.keyboard.press('Space')
+    assert.equal(await page.locator('.chapter-copy p').innerText(), pair)
+    assert.equal(await button('Resume recap').count(), 1)
+    await shot('handoffs')
+    await button('Personality').click()
+    const badge = await page.locator('.chapter-copy h2').innerText()
+    await button('Replay badge animation').click()
+    await shot('personality')
+    await button('Keepsake').click()
+    assert.equal(await page.locator('.counter').innerText(), '13 / 13')
+    const card = page.locator('.keepsake')
+    for (const field of [
+      ...badge.split('\n'),
+      'Peak overlap',
+      'Handoffs',
+      'Agent time',
+      'Monthly tokens',
+    ])
+      assert.ok((await card.textContent()).includes(field), field)
+    await button('Dark').click()
+    await button('Enlarge recap card').click()
+    await page.getByRole('dialog').waitFor()
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('Escape')
+    assert.equal(await button('Dark').getAttribute('aria-pressed'), 'true')
+    await shot('dark')
+    const [demoPNG] = await Promise.all([page.waitForEvent('download'), button('Save card').click()])
+    const png = await readFile(await demoPNG.path())
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1440, 1800])
+    // Never touch the tester's system clipboard.
+    if (await button('Copy image').count()) {
+      await page.evaluate(() => {
+        Object.defineProperty(navigator.clipboard, 'write', {
+          value: async ([item]) => {
+            const blob = await item.getType('image/png')
+            if (blob.type !== 'image/png' || blob.size < 20000) throw Error('Bad PNG')
+          },
+        })
+      })
+      await button('Copy image').click()
+      await page.getByText('Image copied', { exact: true }).waitFor()
+    }
     await button('Exit demo').click()
     await button('Make my recap').click()
     await shot('picker')
@@ -202,6 +292,12 @@ async function test(browser, url, width, height) {
     await page.locator('.field select').last().selectOption('UTC')
     await button('Apply calendar').click()
     await page.locator('.receipt').getByText('455', { exact: true }).waitFor()
+    await button('Concurrency').click()
+    assert.equal(await page.locator('.lanes button').count(), 2)
+    await button('Handoffs').click()
+    assert.match(await page.locator('.chapter-copy p').innerText(), /GLM-5 sent 1 task to GPT-5/)
+    await button('Agent-hours').click()
+    assert.match(await page.locator('.chapter-copy p').innerText(), /2m 30s/)
     await button('Keepsake').click()
     const [download] = await Promise.all([page.waitForEvent('download'), button('Save card').click()])
     assert.equal(download.suggestedFilename(), 'agent-wrapped-' + year + '.png')
@@ -234,6 +330,8 @@ async function test(browser, url, width, height) {
     await button('View Pi recap').waitFor()
     await button('Close').click()
     await button('Play my recap').click()
+    for (const name of ['Agent-hours', 'Handoffs', 'Concurrency'])
+      assert.equal(await button(name).count(), 0)
     await button('See the breakdown').click()
     await page.locator('.receipt').getByText('12,432', { exact: true }).last().waitFor()
     assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0])
@@ -248,7 +346,7 @@ async function test(browser, url, width, height) {
       'Passed',
       engine,
       width + '×' + height,
-      'offline recap, native files, SQLite, .awr, timezone, manual entry and PNG',
+      'offline recap, native files, SQLite, .awr, timezone, manual entry, agent work, badge and PNG',
     )
   } catch (e) {
     console.error(errors, fetched.slice(-9), (await page.locator('body').innerText()).slice(-840))

@@ -6,6 +6,7 @@ import {
   logRecords,
   numericTime,
   observe,
+  recordSpan,
   saveUsage,
   tables,
   withDatabase,
@@ -23,6 +24,7 @@ const metrics = (u) =>
 // shutdown summaries are different views of the same work.
 export async function copilotEvents(records, file, session) {
   let model, lastSummary
+  const starts = new Map()
   const calls = [],
     live = [],
     messages = []
@@ -42,6 +44,13 @@ export async function copilotEvents(records, file, session) {
         break
       case 'user.message':
         messages.push([at, model])
+        break
+      case 'assistant.turn_start':
+        if (d.turnId != null) starts.set(d.turnId, at)
+        break
+      case 'assistant.turn_end':
+        recordSpan(file, session, d.turnId, starts.get(d.turnId), at)
+        starts.delete(d.turnId)
         break
       case 'session.usage_record':
       case 'assistant.usage': {
@@ -122,7 +131,6 @@ function span(file, row) {
   const num = (name, alt) => Number(get('usage.' + name) ?? get('usage.' + alt) ?? 0)
   const input = num('input_tokens'),
     output = num('output_tokens')
-  if (!count(input) || !count(output) || (!input && !output)) return
   const sid = get('conversation.id') || attrs['session.id'] || row.traceId || row.trace_id
   const id =
     get('response.id') || attrs['github.copilot.service_request_id'] || row.spanId || row.span_id
@@ -130,6 +138,14 @@ function span(file, row) {
   const time = ns
     ? Math.trunc(Number(ns) / 1e6)
     : numericTime(row.timestamp || row.endTime || row.startTime)
+  const start = row.startTimeUnixNano
+    ? Math.trunc(Number(row.startTimeUnixNano) / 1e6)
+    : numericTime(row.startTime)
+  const end = row.endTimeUnixNano
+    ? Math.trunc(Number(row.endTimeUnixNano) / 1e6)
+    : numericTime(row.endTime)
+  recordSpan(file, sid, id, start, end)
+  if (!count(input) || !count(output) || (!input && !output)) return
   saveUsage(
     file,
     time,
