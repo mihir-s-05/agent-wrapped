@@ -1,9 +1,9 @@
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFileSync, dirname, join } from '#reader-io'
 import { harnesses, knownProvider } from '../catalog.js'
 import {
   blankFile,
   hash,
+  goodTime,
   inputParts,
   numericTime,
   observe,
@@ -110,4 +110,51 @@ export function t3Turns(path) {
     }
     return [...files.values()].filter((f) => f.events.length || f.observations?.length)
   })
+}
+
+function actions(path) {
+  const kinds = ['command_execution', 'file_change', 'web_search', 'subagent']
+  return withDatabase(path, (db) => {
+    const rows = db.prepare(`SELECT updated_at, thread_id, turn_item_id, type
+      FROM orchestration_v2_projection_turn_items
+      WHERE status='completed' AND type IN (?,?,?,?)`)
+    return Array.from(rows.iterate(...kinds), (r) => [
+      Date.parse(r.updated_at),
+      hash(r.thread_id + '/' + r.turn_item_id),
+      kinds.indexOf(r.type),
+    ]).filter((r) => goodTime(r[0]))
+  })
+}
+function activity(path) {
+  return withDatabase(path, (db) => {
+    const rows = db.prepare(`SELECT m.created_at, m.message_id, m.thread_id
+      FROM orchestration_v2_projection_messages m
+      JOIN orchestration_v2_projection_threads t ON t.thread_id=m.thread_id
+      LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=m.run_id
+      WHERE m.role='user' AND json_extract(m.payload_json,'$.createdBy')='user'
+      AND json_extract(m.payload_json,'$.scheduledTaskId') IS NULL
+      AND (r.run_id IS NOT NULL OR (m.thread_id NOT LIKE 'import:%' AND m.thread_id NOT LIKE 'thread:import:%'))`)
+    return Array.from(rows.iterate(), (r) => [
+      Date.parse(r.created_at),
+      hash(r.message_id),
+      hash(r.thread_id),
+    ]).filter((r) => goodTime(r[0]))
+  })
+}
+export function readT3(report, path) {
+  try {
+    report.activity = activity(path)
+  } catch {
+    /* T3 is optional for a direct scan */
+  }
+  try {
+    report.actions = actions(path)
+  } catch {
+    /* Older T3 builds may lack tool history. */
+  }
+  try {
+    report.turnFiles = t3Turns(path)
+  } catch {
+    /* T3 is optional and older versions do not have these projections. */
+  }
 }

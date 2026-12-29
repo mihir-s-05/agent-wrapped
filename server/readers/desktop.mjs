@@ -1,5 +1,5 @@
+import { zstdDecompressSync, Buffer } from '#reader-io'
 // The editor databases here store summaries. No message content is exported.
-import { zstdDecompressSync } from 'node:zlib'
 import { goodTime, numericTime, parse, observe, saveUsage, columns, inputParts } from './common.mjs'
 
 export function windsurf(db, file, available) {

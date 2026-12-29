@@ -1,5 +1,4 @@
-import { readFile } from 'node:fs/promises'
-import { basename, dirname } from 'node:path'
+import { readFile, basename, dirname } from '#reader-io'
 import {
   blankFile,
   count,

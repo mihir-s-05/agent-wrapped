@@ -2,11 +2,24 @@
 
 Find your most-used coding agent, longest streak and busiest hour. Agent Wrapped turns a calendar year of session history into an interactive recap and a shareable card.
 
-The app runs locally on macOS, Windows and Linux. It reads agent logs directly, including sessions outside T3 Code. You can combine computers through T3 Code links, Tailscale or offline imports.
+**[Open Agent Wrapped](https://mihir-s-05.github.io/agent-wrapped/)** · [Download the local app](https://mihir-s-05.github.io/agent-wrapped/Agent-Wrapped.zip)
+
+On the website, choose **Make my recap** to open session files or folders. The page reads them on your device and forgets them when you reload. **Play demo** shows a sample year without opening any files.
+
+Use the local app on macOS, Windows or Linux to find logs automatically and connect computers through T3 Code or Tailscale. Both versions count sessions outside T3 Code.
 
 **Unofficial project.** Agent Wrapped is independent of T3 Code, OpenAI, Anthropic and the other providers. [Credits and product marks](docs/credits.md)
 
-## Run it
+## Use the website
+
+1. [Open the site](https://mihir-s-05.github.io/agent-wrapped/) and choose a year and time zone with the year sticker.
+2. Select **Make my recap**. Choose individual logs or a folder such as `~/.codex/sessions` or `~/.claude/projects`. To combine computers, open their `.awr` scans together.
+3. If the site can’t identify a log, click **Add agent** and choose its format. You can also enter a session by hand.
+4. Play the recap and choose **Save card** on the last chapter to download a PNG.
+
+[Finding your files and scanning other computers](docs/guide.md#use-the-website)
+
+## Run the local app
 
 Install [Node.js](https://nodejs.org/) 22.16 or newer.
 
@@ -21,7 +34,7 @@ npm start
 
 Open [Agent Wrapped](http://127.0.0.1:4317). Keep the terminal open while you use the site. Press Ctrl+C to stop it. If the port is busy, set `PORT` before starting.
 
-## Make a recap
+### Make a local recap
 
 1. Click the year sticker to choose a calendar year and time zone.
 2. Open **All environments** to choose computers. Remote scans need SSH access. You can also [import an offline scan](docs/guide.md#pick-a-year-and-your-computers).
@@ -32,23 +45,30 @@ Open [Agent Wrapped](http://127.0.0.1:4317). Keep the terminal open while you us
 
 ## Privacy
 
-The server listens on the local computer. The scanner returns counts, timestamps, model names and opaque identifiers. Prompts and replies stay on the computer that recorded them.
+The website reads selected files in a browser worker. It sends no logs or usage data to GitHub. **Files → Clear all** drops the selection.
 
-The app stores scans, paths you add and manual entries in `~/.agent-wrapped/sessions`. Keep `.awr` files private. The [privacy guide](docs/guide.md#privacy) explains what gets saved and how to clear it.
+The local server listens on your computer. The scanner returns counts, timestamps, model names and opaque identifiers. Prompts and replies stay on the computer that recorded them.
+
+The local app stores scans, paths you add and manual entries in `~/.agent-wrapped/sessions`. Keep `.awr` files private. The [privacy guide](docs/guide.md#privacy) explains what gets saved and how to clear it.
 
 ## Development
 
 Run `npm ci` first. The React interface lives in `src/`. The local API and scanner live in `server/`, with log readers in `server/readers/`.
 
-| Command           | Purpose                                                                                    |
-| ----------------- | ------------------------------------------------------------------------------------------ |
-| `npm run dev`     | Run Vite and the local API. Restart after editing the scanner.                             |
-| `npm test`        | Test the readers, calendar and counting rules.                                             |
-| `npm run check`   | Check formatting, run unit tests, build the ZIP and test it in a temporary home directory. |
-| `npm run test:ui` | Test the interface with synthetic histories and an empty account.                          |
-| `npm run package` | Build `release/Agent-Wrapped.zip` for all three platforms.                                 |
-| `npm run banner`  | Render the README banner from the mascot and bundled font using Playwright Chromium.       |
+| Command                | Purpose                                                                                       |
+| ---------------------- | --------------------------------------------------------------------------------------------- |
+| `npm run dev`          | Run Vite and the local API. Restart after editing the scanner.                                |
+| `npm test`             | Test the readers, calendar and counting rules.                                                |
+| `npm run check`        | Check formatting, run unit tests, build the ZIP and test it in a temporary home directory.    |
+| `npm run test:ui`      | Test the interface with synthetic histories and an empty account.                             |
+| `npm run package`      | Build `release/Agent-Wrapped.zip` for all three platforms.                                    |
+| `npm run build:pages`  | Build the static website in `site/` with the scanner and ZIP.                                 |
+| `npm run test:pages`   | Test the website under a project path, then disconnect the browser before opening test files. |
+| `npm run deploy:pages` | Build the website and push just its public files to the `gh-pages` branch of `origin`.        |
+| `npm run banner`       | Render the README banner from the mascot and bundled font using Playwright Chromium.          |
 
 Run `npx playwright install chromium` for the UI tests or to rebuild the banner. To run the tests in WebKit or Firefox, install the corresponding Playwright browser and set `AW_BROWSER` to `webkit` or `firefox`.
+
+To publish a fork, run `npm run deploy:pages` and choose **Settings → Pages → Deploy from a branch → `gh-pages` → `/ (root)`** on GitHub. Run the command again to publish updates. The build uses relative URLs, so it also works under a different repository name.
 
 Keep personal cards, recordings and local data in the ignored `exports/` folder. Use synthetic examples in tests.

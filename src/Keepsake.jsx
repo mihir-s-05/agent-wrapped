@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react'
 import { Download, RotateCcw } from 'lucide-react'
 import { Runner, ink, blue, paper, lime, Burst } from './Mascot.jsx'
+import { hosted } from './preferences.js'
 import { compact, integer, modelLabel, providerName } from './data.js'
 import font from '@fontsource-variable/inter/files/inter-latin-standard-normal.woff2?url'
 
@@ -75,7 +76,13 @@ export function Keepsake({ data, s, replay }) {
           <br />
           your <em>{year}.</em>
         </h2>
-        <p>Your card leaves out machine names.</p>
+        <p>
+          {data.demo
+            ? 'This demo uses sample sessions.'
+            : hosted
+              ? 'Your card leaves out file names.'
+              : 'Your card leaves out machine names.'}
+        </p>
         <div className="end-actions">
           <button className="primary" onClick={download} disabled={data.loading || status === 'Saving…'}>
             <Download />
@@ -153,7 +160,7 @@ export function Keepsake({ data, s, replay }) {
             ))}
             <path d="M0 558H480" stroke={ink} strokeWidth="2" />
             <text x="25" y="585" fontWeight="580" fontSize="13">
-              Unofficial recap
+              {data.demo ? 'Unofficial recap · Demo' : 'Unofficial recap'}
             </text>
             <text x="455" y="585" textAnchor="end" fontWeight="580" fontSize="13">
               {data.zone.replaceAll('_', ' ')}

@@ -1,0 +1,214 @@
+.cover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: clamp(16px, 2.6cqw, 46px);
+  margin-top: min(7.2cqw, 15cqh);
+}
+.cover-actions .play {
+  margin: 0;
+}
+.demo-link {
+  display: flex;
+  gap: 0.48em;
+  align-items: center;
+  font-size: clamp(16px, 1.4cqw, 24px);
+  min-height: 44px;
+  font-weight: 720;
+}
+.demo-link svg {
+  width: 0.9em;
+}
+.demo-link:hover {
+  color: var(--blue);
+}
+.cover-actions .cover-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-basis: 100%;
+  color: #494940;
+}
+.cover-actions .cover-status svg {
+  width: 1.2em;
+  height: 1.2em;
+}
+.pill.exit-demo {
+  background: var(--lime);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.files-dialog {
+  width: min(500px, 94vw);
+}
+.dialog-body .file-privacy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 580;
+  font-size: 14px;
+}
+.drop-files {
+  padding: clamp(15px, 3vw, 24px) 12px;
+  border: 1.6px dashed #a09e94;
+  border-radius: 17px;
+  display: grid;
+  place-items: center;
+  background: #f4f0e6;
+}
+.drop-files.drag-over {
+  border-color: var(--blue);
+  background: #e4eaff;
+}
+.file-picker,
+.reading,
+.files-toolbar,
+.file-help summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.file-picker {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.file-picker button {
+  font-size: 15px;
+  min-height: 44px;
+  letter-spacing: -0.025em;
+}
+.file-picker .primary {
+  padding: 0 1.05em;
+}
+.file-picker .pill {
+  padding: 0 1em;
+}
+.file-picker svg {
+  width: 18px;
+  height: 18px;
+}
+.file-picker [hidden] {
+  display: none;
+}
+.dialog-body .drop-files p {
+  margin: 12px 0 0;
+  text-align: center;
+}
+.files-toolbar {
+  justify-content: space-between;
+  margin: 8px 0;
+}
+.files-dialog .source label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.files-dialog .source small {
+  max-width: 35ch;
+}
+.files-dialog .calendar-row {
+  padding-top: 13px;
+}
+.files-dialog .dialog-body .wide {
+  letter-spacing: -0.025em;
+}
+.file-help {
+  margin-top: 20px;
+}
+.file-help details {
+  border-top: 1px solid #cccac0;
+}
+.file-help summary {
+  font-size: 15px;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+  line-height: 1.3;
+  padding: 15px 0;
+  list-style: none;
+}
+.file-help summary::-webkit-details-marker {
+  display: none;
+}
+.file-help summary svg {
+  width: 18px;
+  height: 18px;
+}
+.file-help summary::after {
+  content: '+';
+  margin-left: auto;
+  font-size: 19px;
+  line-height: 1;
+}
+.file-help details[open] summary::after {
+  content: '−';
+}
+.file-help details p,
+.file-help dl,
+.file-help pre {
+  font-size: 14px;
+  margin: 0 0 12px;
+}
+.file-help dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+}
+.file-help dt {
+  font-weight: 680;
+}
+.file-help dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: 13px/1.45 var(--mono);
+}
+.file-help a {
+  padding: 0 0 16px;
+}
+.file-help .text-btn {
+  text-decoration: none;
+}
+@media (max-aspect-ratio: 1/1), (max-width: 720px) and (orientation: portrait) {
+  .cover-actions {
+    justify-content: center;
+    margin-top: min(12cqw, 8.9cqh);
+    column-gap: 20px;
+  }
+  .cover-actions .cover-status {
+    justify-content: center;
+  }
+  .demo-link {
+    font-size: clamp(14px, 3.7vw, 20px);
+  }
+}
+@media (max-width: 405px) {
+  .file-picker {
+    gap: 7px;
+  }
+  .file-picker button {
+    font-size: 13px;
+  }
+  .file-picker svg {
+    width: 15px;
+    height: 15px;
+  }
+  .drop-files {
+    padding-inline: 6px;
+  }
+  .dialog-body .drop-files p {
+    font-size: 12px;
+    max-width: 26ch;
+  }
+}
+@media (max-width: 355px), (max-height: 520px) and (orientation: landscape) {
+  .cover-actions {
+    column-gap: 12px;
+  }
+  .cover-actions .play {
+    font-size: 16px;
+  }
+  .demo-link {
+    font-size: 13px;
+  }
+  .cover-actions .cover-status {
+    font-size: 11px;
+  }
+}

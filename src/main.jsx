@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, ArrowRight, Pause, Play, RotateCcw, Info } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Pause, Play, RotateCcw, Info, ShieldCheck } from 'lucide-react'
 import './theme.css'
 import './slides.css'
 import './agents.css'
 import { AgentButton, AgentLibrary } from './Agents.jsx'
 import { providerName } from './data.js'
+import { hosted } from './preferences.js'
+import { FileSources } from './pages/Files.jsx'
 import { useRecap } from './useRecap.js'
 import { Wordmark, EnvironmentButton, CalendarSettings, Sources, About } from './Controls.jsx'
 import { Mascot } from './Mascot.jsx'
@@ -16,6 +18,7 @@ const lastChapter = chapters.length - 1
 
 function Cover({ data, start, open }) {
   const [requested, setRequested] = useState(false)
+  const welcome = hosted && !data.sources.length
   const noUsage = !data.stats.sessions
   const unavailable = data.active.some((s) => !s.info)
   const canPlay = !noUsage && !unavailable && !data.issue
@@ -30,7 +33,9 @@ function Cover({ data, start, open }) {
         ? 'Choose a year'
         : empty
           ? 'Add an agent'
-          : 'Choose sources'
+          : hosted
+            ? 'Choose files'
+            : 'Choose sources'
   function launch() {
     if (data.loading) {
       setRequested(!requested)
@@ -43,6 +48,14 @@ function Cover({ data, start, open }) {
     if (canPlay) start()
     else open(fallback)
   }, [requested, data.loading, canPlay])
+  function demo() {
+    setRequested(true)
+    data.setFocus(null)
+    data.tryDemo(data.year).catch((err) => {
+      setRequested(false)
+      data.setIssue(err.message)
+    })
+  }
   return (
     <section className="cover stage">
       <div className="cover-copy">
@@ -72,11 +85,27 @@ function Cover({ data, start, open }) {
             </svg>
           </span>
         </h1>
-        <button className="primary play" onClick={launch}>
-          {waiting ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
-          {waiting ? 'Cancel wait' : !data.loading && !canPlay ? label : 'Play my recap'}
-        </button>
-        {waiting && (
+        {welcome ? (
+          <div className="cover-actions">
+            <button className="primary play" onClick={() => open('sources')}>
+              Make my recap <ArrowRight />
+            </button>
+            <button className="demo-link" disabled={data.busy} onClick={demo}>
+              <Play fill="currentColor" />
+              {data.busy ? 'Loading…' : 'Play demo'}
+            </button>
+            <p className="cover-status">
+              <ShieldCheck />
+              {data.issue || 'Your files stay on this device.'}
+            </p>
+          </div>
+        ) : (
+          <button className="primary play" onClick={launch}>
+            {waiting ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
+            {waiting ? 'Cancel wait' : !data.loading && !canPlay ? label : 'Play my recap'}
+          </button>
+        )}
+        {waiting && !hosted && (
           <button
             className="status-link"
             onClick={() => {
@@ -91,14 +120,16 @@ function Cover({ data, start, open }) {
                 : `Reading sessions · ${data.ready.length} of ${data.active.length} ready`}
           </button>
         )}
-        {!data.loading && !canPlay && (
+        {!welcome && !data.loading && !canPlay && (
           <p className="cover-status">
             {data.issue ||
               (data.focus && noUsage
                 ? 'No ' + providerName(data.focus) + ' sessions in this selection.'
                 : '') ||
               (!data.active.length
-                ? 'Select a computer to get started.'
+                ? hosted
+                  ? 'Choose session files to include.'
+                  : 'Select a computer to get started.'
                 : unavailable
                   ? 'Some computers haven’t returned a scan.'
                   : otherYears
@@ -273,7 +304,16 @@ function App() {
           <Wordmark onClick={() => move(0)} />
           <div className="header-actions">
             <AgentButton data={data} open={() => open('agents')} />
-            <EnvironmentButton data={data} open={() => open('sources')} />
+            <EnvironmentButton
+              data={data}
+              open={() => {
+                if (hosted && data.demo) {
+                  data.clear()
+                  data.setFocus(null)
+                  move(0)
+                } else open('sources')
+              }}
+            />
           </div>
         </header>
         <div className="viewport" key={stage + (data.focus ?? 'all')} aria-live="polite">
@@ -311,9 +351,21 @@ function App() {
           }}
         />
       )}
-      {modal === 'sources' && (
-        <Sources data={data} onClose={() => open(null)} go={() => open('calendar')} />
-      )}
+      {modal === 'sources' &&
+        (hosted ? (
+          <FileSources
+            data={data}
+            onClose={() => open(null)}
+            go={() => open('calendar')}
+            add={() => open('add')}
+            start={() => {
+              open(null)
+              move(1, true)
+            }}
+          />
+        ) : (
+          <Sources data={data} onClose={() => open(null)} go={() => open('calendar')} />
+        ))}
       {modal === 'calendar' && <CalendarSettings data={data} onClose={() => open(null)} />}
       {modal === 'about' && <About onClose={() => open(null)} />}
     </main>

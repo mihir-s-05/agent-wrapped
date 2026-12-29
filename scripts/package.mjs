@@ -9,7 +9,7 @@ const prefix = 'Agent Wrapped/'
 function add(name, data, executable = false) {
   bundle[prefix + name] = [
     typeof data === 'string' ? strToU8(data) : data,
-    { os: 3, attrs: (executable ? 0o100755 : 0o100644) << 16 },
+    { os: 3, mtime: new Date(2000, 0, 1), attrs: (executable ? 0o100755 : 0o100644) << 16 },
   ]
 }
 for (const file of [
@@ -22,6 +22,8 @@ for (const file of [
   'server/index.js',
   'server/collect.js',
   'server/calendar.js',
+  'server/formats.js',
+  'server/snapshot.js',
   'server/reconcile.js',
   'server/catalog.js',
   'licenses/octicons.txt',

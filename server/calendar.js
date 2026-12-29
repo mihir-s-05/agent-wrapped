@@ -26,7 +26,22 @@ export function calendar(zone) {
   }
 }
 const blank = () => Array(24).fill(0)
-export function recap(snapshots, year, zone) {
+export function recap(snaps, year, zone, focus) {
+  const result = report(snaps, year, zone)
+  if (focus) {
+    // Machine-wide T3 message and tool counts cannot be credited to one
+    // harness. Single-agent recaps instead use the dated session records.
+    const only = (file) => file.provider === focus
+    const scoped = snaps.map((s) => ({
+      id: s.id,
+      files: s.files.filter(only),
+      turnFiles: s.turnFiles?.filter(only),
+    }))
+    result.focused = report(scoped, year, zone).reports
+  }
+  return result
+}
+function report(snapshots, year, zone) {
   if (!Number.isInteger(year) || year < 2000 || year > 2099) throw Error('Invalid year')
   const stamp = calendar(zone)
   const threads = new Set(),

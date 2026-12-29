@@ -4,12 +4,13 @@ import { readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { validId } from './catalog.js'
 
 export const windows = process.platform === 'win32'
 export const base = process.env.T3CODE_HOME || join(homedir(), '.t3')
 export const dir = join(base, 'userdata')
 export const uid = (s) => createHash('sha256').update(s).digest('hex').slice(0, 24)
-export const validId = (s) => typeof s === 'string' && /^[a-zA-Z0-9_-]{6,100}$/.test(s)
+export { validId } from './catalog.js'
 export function run(file, args, { input = '', timeout = 45000, limit = 24 * 1024 * 1024 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(file, args, { windowsHide: true, timeout })

@@ -1,8 +1,4 @@
-import { createReadStream } from 'node:fs'
-import { createHash } from 'node:crypto'
-import { createZstdDecompress } from 'node:zlib'
-import { DatabaseSync } from 'node:sqlite'
-const hash = (value) => createHash('sha256').update(value).digest('base64url').slice(0, 20)
+import { hash, chunks, withDatabase, Buffer } from '#reader-io'
 const count = (n) => Number.isSafeInteger(n) && n >= 0
 const nameOf = (s) => (typeof s === 'string' && s.trim() && s.length <= 180 ? s.trim() : 'unknown')
 function numericTime(value) {
@@ -24,12 +20,6 @@ function record(file, time, session, identity, model, parts) {
 
 // Skip non-usage lines while they are still bytes. Tool payloads can be many MB.
 async function* logRecords(path, file) {
-  const stream = createReadStream(path, { highWaterMark: 256 * 1024 })
-  const input = /\.zst(d)?$/.test(path)
-    ? stream.pipe(createZstdDecompress({ chunkSize: 256 * 1024 }))
-    : stream
-  const forward = (err) => input.destroy(err)
-  if (input !== stream) stream.on('error', forward)
   let pending = [],
     size = 0
   function decode(buf) {
@@ -51,49 +41,34 @@ async function* logRecords(path, file) {
       file.invalid++
     }
   }
-  try {
-    for await (const chunk of input) {
-      let offset = 0,
-        end
-      while ((end = chunk.indexOf(10, offset)) !== -1) {
-        let line = chunk.subarray(offset, end)
-        if (size) {
-          if (size <= 64 * 1024 * 1024) line = Buffer.concat([...pending, line])
-          else {
-            file.invalid++
-            line = Buffer.alloc(0)
-          }
-          pending = []
-          size = 0
+  for await (const chunk of chunks(path)) {
+    let offset = 0,
+      end
+    while ((end = chunk.indexOf(10, offset)) !== -1) {
+      let line = chunk.subarray(offset, end)
+      if (size) {
+        if (size <= 64 * 1024 * 1024) line = Buffer.concat([...pending, line])
+        else {
+          file.invalid++
+          line = Buffer.alloc(0)
         }
-        const obj = decode(line)
-        if (obj) yield obj
-        offset = end + 1
+        pending = []
+        size = 0
       }
-      if (offset < chunk.length) {
-        size += chunk.length - offset
-        if (size <= 64 * 1024 * 1024) pending.push(chunk.subarray(offset))
-      }
-    }
-    if (size && size <= 64 * 1024 * 1024) {
-      const obj = decode(Buffer.concat(pending))
+      const obj = decode(line)
       if (obj) yield obj
+      offset = end + 1
     }
-  } finally {
-    stream.destroy()
-    input.destroy()
+    if (offset < chunk.length) {
+      size += chunk.length - offset
+      if (size <= 64 * 1024 * 1024) pending.push(chunk.subarray(offset))
+    }
+  }
+  if (size && size <= 64 * 1024 * 1024) {
+    const obj = decode(Buffer.concat(pending))
+    if (obj) yield obj
   }
 }
-function withDatabase(path, read) {
-  const db = new DatabaseSync(path, { readOnly: true, allowExtension: false })
-  try {
-    db.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=1000; BEGIN')
-    return read(db)
-  } finally {
-    db.close()
-  }
-}
-
 export { hash, count, nameOf, numericTime, goodTime, record, logRecords, withDatabase }
 
 export const parse = (value) => {

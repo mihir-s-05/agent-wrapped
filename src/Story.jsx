@@ -10,7 +10,8 @@ import {
   Search,
   Bot,
 } from 'lucide-react'
-import { integer, compact, percent, dateLabel, modelLabel, providerName } from './data.js'
+import { logoPath, integer, compact, percent, dateLabel, modelLabel, providerName } from './data.js'
+import { hosted } from './preferences.js'
 import { Agents } from './Agents.jsx'
 import { ArchiveDisk, Conversation, Coins, Dial, hourLabel, ComputerStack } from './Illustrations.jsx'
 import { Keepsake } from './Keepsake.jsx'
@@ -487,7 +488,7 @@ function Work({ s, pause }) {
           <div className="win-header">
             {hasTools ? (
               <>
-                <img src="/marks/t3.png" alt="" />
+                <img src={logoPath('acp')} alt="" />
                 T3 Code
               </>
             ) : s.total ? (
@@ -568,7 +569,7 @@ function Hours({ s, pause, data }) {
                 change(null)
               }}
             >
-              <img src="/marks/t3.png" alt="" />
+              <img src={logoPath('acp')} alt="" />
               T3 messages
             </button>
           )}
@@ -600,7 +601,7 @@ function Hours({ s, pause, data }) {
         </p>
         {!isTokens && s.withActivity < s.hosts.length && (
           <small>
-            Message data from {s.withActivity} of {s.hosts.length} environments.
+            Message data from {s.withActivity} of {s.hosts.length} {hosted ? 'sources' : 'environments'}.
           </small>
         )}
         <div className="hour-controls">
@@ -630,7 +631,7 @@ function Machines({ s, pause, data }) {
   return (
     <>
       <div className="chapter-copy">
-        <h2 className="fit">{count(list.length, 'machine')}</h2>
+        <h2 className="fit">{count(list.length, hosted ? 'source' : 'machine')}</h2>
         <div className="mode-toggle">
           <button
             disabled={!s.total}
@@ -684,7 +685,7 @@ export const chapters = [
   'Streak',
   'Activity',
   'Hours',
-  'Machines',
+  hosted ? 'Sources' : 'Machines',
   'Keepsake',
 ].map((name, i) => ({
   name,

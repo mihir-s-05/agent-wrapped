@@ -1,6 +1,7 @@
 # Dependencies, generated website and portable builds
 node_modules/
 /dist/
+/site/
 /release/
 .vite/
 

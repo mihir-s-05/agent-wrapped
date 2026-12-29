@@ -10,6 +10,7 @@ import {
   Plus,
   FolderPlus,
 } from 'lucide-react'
+import { hosted } from './preferences.js'
 import { harnesses, isCustom, t3Only } from '../server/catalog.js'
 import { compact, integer, modelLabel, providerName, logoPath } from './data.js'
 import { Record } from './Illustrations.jsx'
@@ -118,6 +119,7 @@ export function AgentLibrary({ data, choose, onClose, startAdding }) {
           query={!initial && term && !list.length ? query.trim() : ''}
           onBack={() => setAdding(false)}
           onSuccess={(provider, item) => {
+            if (hosted) data.setFocus(null)
             setPicked(provider)
             setQuery('')
             setTab('mine')
@@ -220,7 +222,11 @@ export function AgentLibrary({ data, choose, onClose, startAdding }) {
                     </button>
                   </>
                 ) : data.loading ? (
-                  'Checking your computers…'
+                  hosted ? (
+                    'Reading files…'
+                  ) : (
+                    'Checking your computers…'
+                  )
                 ) : (
                   'No dated sessions in this selection.'
                 )}
@@ -280,7 +286,8 @@ export function AgentLibrary({ data, choose, onClose, startAdding }) {
           ) : (
             <>
               <p>
-                No dated sessions for {label} in {data.year} on the selected computers.
+                {hosted ? 'These files' : 'The selected computers'} have no dated sessions for {label} in{' '}
+                {data.year}.
               </p>
               {years.length > 0 && (
                 <div className="year-options">

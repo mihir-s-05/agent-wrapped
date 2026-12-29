@@ -109,18 +109,7 @@ async function api(req, res) {
     if (snaps.includes(null))
       return json(res, { error: 'A scan expired. Refresh your environments.' }, 400)
     if (focus != null && (typeof focus !== 'string' || !knownProvider(focus))) return json(res, {}, 400)
-    const result = recap(snaps, year, zone)
-    if (focus) {
-      // Machine-wide T3 message and tool counts cannot be credited to one
-      // harness. Single-agent recaps instead use the dated session records.
-      const only = (file) => file.provider === focus
-      const scoped = snaps.map((s) => ({
-        id: s.id,
-        files: s.files.filter(only),
-        turnFiles: s.turnFiles?.filter(only),
-      }))
-      result.focused = recap(scoped, year, zone).reports
-    }
+    const result = recap(snaps, year, zone, focus)
     return json(res, result)
   }
   const listing = req.url === '/api/sources'

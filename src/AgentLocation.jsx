@@ -13,7 +13,9 @@ import {
   Trash2,
 } from 'lucide-react'
 import { customProvider, recordsOnly } from '../server/catalog.js'
-import { browse } from './useRecap.js'
+import { hosted } from './preferences.js'
+import { FilePicker } from './pages/Files.jsx'
+import { browse } from '#sources'
 import { integer, logoPath, providerName, wallTimes } from './data.js'
 
 // File contents stay with the scanner. The picker only sees names.
@@ -125,7 +127,10 @@ function ExportHelp({ year }) {
 }
 
 export function AgentLocation({ data, choices, initial, query, onBack, onSuccess }) {
-  const devices = data.sources.filter((s) => !s.expired && !s.imported && (s.local || s.route))
+  const [inputs, setInputs] = useState([])
+  const devices = hosted
+    ? [{ id: 'manual', info: {}, loading: data.busy }]
+    : data.sources.filter((s) => !s.expired && !s.imported && (s.local || s.route))
   const [choice, setChoice] = useState(initial || (query ? 'other' : ''))
   const [custom, setCustom] = useState(query || '')
   const [picked, setPicked] = useState('')
@@ -154,7 +159,7 @@ export function AgentLocation({ data, choices, initial, query, onBack, onSuccess
     source &&
     !source.loading &&
     !busy &&
-    (byHand ? !!time && !!source.info : path.trim().length > 0)
+    (byHand ? !!time && !!source.info : hosted ? inputs.length > 0 : path.trim().length > 0)
   async function add(e) {
     e.preventDefault()
     if (!ready) return
@@ -163,7 +168,9 @@ export function AgentLocation({ data, choices, initial, query, onBack, onSuccess
     try {
       const add = byHand
         ? { provider, mode: 'entry', time, model: model.trim(), tokens: tokens ? Number(tokens) : null }
-        : { provider, mode, path: path.trim() }
+        : hosted
+          ? { provider, mode, inputs }
+          : { provider, mode, path: path.trim() }
       const info = await data.updateLocation(source, { add })
       onSuccess(provider, info.locations.at(-1))
     } catch (err) {
@@ -349,34 +356,45 @@ export function AgentLocation({ data, choices, initial, query, onBack, onSuccess
                   </select>
                 </label>
               )}
-              <div className="location-input">
-                <label htmlFor="session-path">Session file or folder</label>
-                <div>
-                  <input
-                    id="session-path"
-                    type="text"
-                    placeholder="~/path/to/sessions"
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    autoComplete="off"
-                    spellCheck="false"
-                    value={path}
-                    onChange={(e) => setPath(e.target.value)}
-                    required
-                  />
-                  {source?.local && (
-                    <button type="button" className="pill" onClick={() => setBrowser(true)}>
-                      <FolderOpen size={16} />
-                      Browse
-                    </button>
+              {hosted ? (
+                <>
+                  <FilePicker busy={busy} onPick={setInputs} />
+                  {inputs.length > 0 && (
+                    <small>
+                      {inputs.length === 1 ? inputs[0].name : integer(inputs.length) + ' files chosen'}
+                    </small>
                   )}
+                </>
+              ) : (
+                <div className="location-input">
+                  <label htmlFor="session-path">Session file or folder</label>
+                  <div>
+                    <input
+                      id="session-path"
+                      type="text"
+                      placeholder="~/path/to/sessions"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      autoComplete="off"
+                      spellCheck="false"
+                      value={path}
+                      onChange={(e) => setPath(e.target.value)}
+                      required
+                    />
+                    {source?.local && (
+                      <button type="button" className="pill" onClick={() => setBrowser(true)}>
+                        <FolderOpen size={16} />
+                        Browse
+                      </button>
+                    )}
+                  </div>
+                  <small>
+                    {source?.local
+                      ? 'Browse your home folder or paste a full path.'
+                      : 'Enter the path on the selected computer. The scanner reads it over SSH.'}
+                  </small>
                 </div>
-                <small>
-                  {source?.local
-                    ? 'Browse your home folder or paste a full path.'
-                    : 'Enter the path on the selected computer. The scanner reads it over SSH.'}
-                </small>
-              </div>
+              )}
               {mode === 'records' && <ExportHelp year={data.year} />}
             </>
           )}
@@ -387,11 +405,15 @@ export function AgentLocation({ data, choices, initial, query, onBack, onSuccess
           </p>
         )}
         <p className="muted">
-          {byHand
-            ? source?.info
-              ? 'If you import this session’s log later, remove the manual entry to avoid counting it twice.'
-              : 'Scan this computer in Environments first.'
-            : 'Agent Wrapped checks this location on future scans. Removing it leaves your files untouched.'}
+          {hosted && data.demo
+            ? 'Adding your sessions ends the demo.'
+            : byHand
+              ? source?.info
+                ? 'If you import this session’s log later, remove the manual entry to avoid counting it twice.'
+                : 'Scan this computer in Environments first.'
+              : hosted
+                ? 'Files stay in this tab. Reloading clears your selection.'
+                : 'Agent Wrapped checks this location on future scans. Removing it leaves your files untouched.'}
         </p>
         <button className="primary wide" disabled={!ready}>
           {busy || source?.loading ? (

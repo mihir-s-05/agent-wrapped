@@ -1,5 +1,4 @@
-import { readFile } from 'node:fs/promises'
-import { dirname, basename, join } from 'node:path'
+import { readFile, dirname, basename, join } from '#reader-io'
 import { count, goodTime, numericTime, parse, saveUsage, inputParts, logRecords } from './common.mjs'
 
 const num = (...args) => args.find(count) ?? 0

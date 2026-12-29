@@ -1,5 +1,4 @@
-import { basename, dirname, join } from 'node:path'
-import { readFile, readdir } from 'node:fs/promises'
+import { basename, dirname, join, readFile, readdir } from '#reader-io'
 import { fx, augment, devin, junie, buddy } from './additional.mjs'
 import { goodTime, inputParts, logRecords, numericTime, observe, parse, saveUsage } from './common.mjs'
 import { kiroHistory, openMessage } from './databases.mjs'

@@ -47,14 +47,18 @@ export function wallTimes(value, zone) {
     .sort((a, b) => a - b)
 }
 export const providerName = (name) => (isCustom(name) ? name.slice(7) : (harnesses[name]?.[0] ?? name))
+// The hosted build embeds every mark so requests never identify the agents in a recap.
+const marks = typeof __AW_MARKS__ === 'undefined' ? null : __AW_MARKS__
 export const logoPath = (name) =>
-  isCustom(name)
-    ? '/custom.svg'
-    : name === 'acp'
-      ? '/marks/t3.png'
-      : harnesses[name]
-        ? '/marks/' + name + '.' + harnesses[name][2]
-        : null
+  marks
+    ? (marks[name] ?? (isCustom(name) ? marks.custom : null))
+    : isCustom(name)
+      ? '/custom.svg'
+      : name === 'acp'
+        ? '/marks/t3.png'
+        : harnesses[name]
+          ? '/marks/' + name + '.' + harnesses[name][2]
+          : null
 export function modelLabel(slug) {
   return slug
     .replace(/^(deepseek|kimi-code|moonshotai|zai|z-ai|opencode|copilot|openai|anthropic|google)\//i, '')

@@ -1,4 +1,4 @@
-import { basename, dirname } from 'node:path'
+import { basename, dirname, Buffer } from '#reader-io'
 import { windsurf, zed } from './desktop.mjs'
 import {
   columns,

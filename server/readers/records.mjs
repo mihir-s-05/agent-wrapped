@@ -1,7 +1,6 @@
+import { readFile, basename } from '#reader-io'
 // A small interchange format for tools without a native reader. Read named
 // metadata fields only. Never try to find usage inside a message or tool output.
-import { readFile } from 'node:fs/promises'
-import { basename } from 'node:path'
 import { count, goodTime, inputParts, logRecords, numericTime, saveUsage } from './common.mjs'
 
 function parts(u) {

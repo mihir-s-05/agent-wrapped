@@ -13,7 +13,10 @@
     "test:ui": "npm run build && node tests/browser.mjs",
     "test:package": "npm run package && node tests/portable.mjs",
     "format:check": "prettier --check .",
-    "check": "npm run format:check && npm test && npm run test:package"
+    "check": "npm run format:check && npm test && npm run test:package",
+    "build:pages": "npm run package && vite build --config vite.pages.js --mode pages && node scripts/pages.mjs",
+    "test:pages": "npm run build:pages && node tests/pages.mjs",
+    "deploy:pages": "npm run build:pages && node scripts/publish-pages.mjs"
   },
   "type": "module",
   "dependencies": {
@@ -27,10 +30,25 @@
   },
   "private": true,
   "devDependencies": {
+    "@noble/hashes": "^2.5.1",
+    "buffer": "^6.0.3",
     "fflate": "^0.8.4",
+    "fzstd": "^0.1.1",
+    "path-browserify": "^1.0.1",
     "playwright": "^1.66.1",
     "prettier": "^3.10.3",
     "rolldown": "^1.6.0",
+    "sql.js": "^1.17.0",
     "vite": "^8.4.6"
+  },
+  "imports": {
+    "#reader-io": {
+      "browser": "./src/pages/reader-io.js",
+      "default": "./server/readers/io.mjs"
+    },
+    "#sources": {
+      "pages": "./src/pages/useFiles.js",
+      "default": "./src/localSources.js"
+    }
   }
 }

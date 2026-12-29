@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Download,
   FileUp,
+  FolderOpen,
   Globe2,
   Laptop,
   Layers,
@@ -12,8 +13,8 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react'
-import { integer, providerName } from './data.js'
-import { localZone, yearAt } from './useRecap.js'
+import { logoPath, integer, providerName } from './data.js'
+import { hosted, localZone, yearAt } from './preferences.js'
 
 export function Wordmark({ onClick }) {
   return (
@@ -31,6 +32,27 @@ export function Wordmark({ onClick }) {
 }
 export function EnvironmentButton({ open, data }) {
   const { sources, active, ready, loading } = data
+  if (hosted)
+    return (
+      <button
+        className={'pill env-button' + (data.demo ? ' exit-demo' : '')}
+        onClick={open}
+        aria-haspopup={data.demo ? undefined : 'dialog'}
+      >
+        {data.demo ? (
+          <>
+            <span>Exit demo</span>
+            <X />
+          </>
+        ) : (
+          <>
+            {loading ? <LoaderCircle className="loading" /> : <FolderOpen />}
+            <span>Files</span>
+            <ChevronDown size={18} />
+          </>
+        )}
+      </button>
+    )
   const all = active.length === sources.length && sources.length > 0
   const label =
     all || !sources.length
@@ -310,7 +332,7 @@ export function Sources({ onClose, data, go }) {
             setError('')
           }}
         >
-          <img alt="" src="/marks/t3.png" />
+          <img alt="" src={logoPath('acp')} />
           T3 Code
         </button>
         <button
@@ -464,6 +486,14 @@ export function Sources({ onClose, data, go }) {
     </Dialog>
   )
 }
+export function LocalApp() {
+  return (
+    <a className="text-btn" href="./Agent-Wrapped.zip" download>
+      <Download size={16} />
+      Download the local app (.zip)
+    </a>
+  )
+}
 export function About({ onClose }) {
   return (
     <Dialog title="About Agent Wrapped" onClose={onClose}>
@@ -471,10 +501,10 @@ export function About({ onClose }) {
         This is an independent project. It isn’t affiliated with T3 Code, OpenAI, Anthropic or Google.
       </p>
       <div className="brand-row">
-        <img src="/marks/t3.png" alt="T3 Code" />
-        <img src="/marks/codex.svg" alt="Codex" className="codex-logo" />
-        <img src="/marks/claude.svg" alt="Claude" />
-        <img src="/marks/antigravity.svg" alt="Antigravity" />
+        <img src={logoPath('acp')} alt="T3 Code" />
+        <img src={logoPath('codex')} alt="Codex" className="codex-logo" />
+        <img src={logoPath('claude')} alt="Claude" />
+        <img src={logoPath('antigravity')} alt="Antigravity" />
       </div>
       <p>
         The scanner reads active and archived sessions. A dated session counts toward your streak even if
@@ -485,10 +515,23 @@ export function About({ onClose }) {
         prompts and agent replies don’t count as your messages. Token totals also include supported
         sessions outside T3.
       </p>
-      <p>
-        Remote scans use SSH. The local server saves counts, model names, timestamps, hashed IDs, paths
-        you add and manual entries in <code>~/.agent-wrapped</code>. It doesn’t store messages.
-      </p>
+      {hosted ? (
+        <>
+          <p>
+            Agent Wrapped reads the files you choose in this tab. Reload to clear your data. The local
+            app can also find session folders and connect to T3 Code environments over SSH.
+          </p>
+          <LocalApp />
+          <a className="text-btn" href="./credits.txt" target="_blank" rel="noreferrer">
+            Credits and licenses
+          </a>
+        </>
+      ) : (
+        <p>
+          Remote scans use SSH. The local server saves counts, model names, timestamps, hashed IDs, paths
+          you add and manual entries in <code>~/.agent-wrapped</code>. It doesn’t store messages.
+        </p>
+      )}
       <p className="muted">Logos belong to their respective owners. Codex is a product of OpenAI.</p>
     </Dialog>
   )

@@ -1,5 +1,6 @@
 // These names describe where a session ran. Its model can be from a different vendor.
 export const format = 5
+export const validId = (s) => typeof s === 'string' && /^[a-zA-Z0-9_-]{6,100}$/.test(s)
 // Additional identities in T3 Code’s Agent Client Protocol registry. For
 // clients without a native log reader, T3 turns are the only source.
 export const registry = {
