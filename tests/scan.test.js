@@ -4,16 +4,17 @@ import { mkdtemp, rm, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { zstdCompressSync } from 'node:zlib'
+import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
+import { pathToFileURL } from 'node:url'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
 import { codex, claude, codexTokens } from '../server/scanner.mjs'
 import { readerCount, readFiles } from '../server/read-files.mjs'
-import { info, unpack, validate } from '../server/collect.js'
+import { info, receiveScan, unpack, validate } from '../server/collect.js'
 import { recap } from '../server/calendar.js'
 import { summarize } from '../src/data.js'
-import { sshAliases, routesFor, matchRoute } from '../server/discovery.js'
+import { run, sshAliases, routesFor, matchRoute } from '../server/discovery.js'
 const stamp = '2026-10-12T23:30:11Z'
 const usage = {
   input_tokens: 100,
@@ -62,7 +63,16 @@ test('parallel and in-process scans agree on forks, split lines and compressed l
   }
   // The real token marker is beyond both the header and the first chunk.
   const split = { ...notice, payload: { padding: '界'.repeat(200000), ...notice.payload } }
-  await writeFile(parent, jsonl([meta, body, ...turn('private-turn', 'alpha', 0, 5000), split, body]))
+  const completed = {
+    timestamp: stamp,
+    ordinal: 12,
+    type: 'event_msg',
+    payload: { type: 'item_completed', item: body.payload },
+  }
+  await writeFile(
+    parent,
+    jsonl([meta, body, completed, ...turn('private-turn', 'alpha', 0, 5000), split, body]),
+  )
   await writeFile(
     child,
     zstdCompressSync(
@@ -89,12 +99,7 @@ test('parallel and in-process scans agree on forks, split lines and compressed l
   ])
   async function run(count) {
     const report = { files: [], unreadable: 0 }
-    await readFiles(
-      entries,
-      report,
-      () => {},
-      () => count,
-    )
+    await readFiles(entries, report, () => {}, { chooseReaders: () => count })
     return report
   }
   const processed = new Set()
@@ -115,6 +120,40 @@ test('parallel and in-process scans agree on forks, split lines and compressed l
   assert.doesNotMatch(JSON.stringify(scan), /private-|\.jsonl/)
 })
 
+test('a small archive that expands beyond the worker buffer falls back to streaming', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'wrapped-archive-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const large = join(dir, 'large.jsonl.zst')
+  const small = join(dir, 'small.jsonl.zst')
+  const item = {
+    timestamp: stamp,
+    ordinal: 1,
+    type: 'response_item',
+    payload: { content: 'a'.repeat(17 * 1024 * 1024) },
+  }
+  await writeFile(large, zstdCompressSync(JSON.stringify(item) + '\n' + JSON.stringify(ledger)))
+  await writeFile(small, zstdCompressSync(JSON.stringify(ledger)))
+  const spec = { provider: 'codex', source: 'codex' }
+  const report = { files: [], unreadable: 0 }
+  await readFiles(
+    new Map([
+      [large, spec],
+      [small, spec],
+    ]),
+    report,
+    () => {},
+    { chooseReaders: () => 2 },
+  )
+  assert.equal(report.unreadable, 0)
+  assert.deepEqual(
+    report.files.map((f) => [f.events.length, f.invalid]),
+    [
+      [1, 0],
+      [1, 0],
+    ],
+  )
+})
+
 test('workers can exit mid-read without losing or duplicating files', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'wrapped-fallback-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -128,12 +167,7 @@ test('workers can exit mid-read without losing or duplicating files', async (t) 
   process.on('worker', stop)
   t.after(() => process.off('worker', stop))
   const report = { files: [], unreadable: 0 }
-  await readFiles(
-    entries,
-    report,
-    () => {},
-    () => 2,
-  )
+  await readFiles(entries, report, () => {}, { chooseReaders: () => 2 })
   assert.equal(report.unreadable, 0)
   assert.equal(report.files.length, 3)
   assert.equal(new Set(report.files.map((f) => f.key)).size, 3)
@@ -151,12 +185,95 @@ test('a retry picks up a newly readable file and counts permanent failures once'
     [broken, { provider: 'codex', source: 'codex' }],
   ])
   const report = { files: [], unreadable: 0 }
-  await readFiles(entries, report, () => {
-    writeFileSync(delayed, JSON.stringify({ type: 'response_item', timestamp: stamp, usage }))
-  })
+  const counts = []
+  await readFiles(
+    entries,
+    report,
+    () => {
+      writeFileSync(delayed, JSON.stringify({ type: 'response_item', timestamp: stamp, usage }))
+    },
+    { progress: (done, total) => counts.push([done, total]) },
+  )
+  assert.deepEqual(counts, [
+    [0, 2],
+    [1, 2],
+    [2, 2],
+  ])
   assert.equal(report.unreadable, 1)
   assert.equal(report.files.length, 1)
   assert.equal(report.files[0].events.length, 1)
+})
+
+test('live scan restores streamed and inline files exactly like an offline export', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'wrapped-live-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const root = join(dir, '.codex', 'sessions')
+  await mkdir(root, { recursive: true })
+  for (const n of [2, 50, 80]) {
+    const lines = [
+      meta,
+      context,
+      ...Array.from({ length: n }, (_, i) => ({
+        timestamp: stamp,
+        ordinal: i,
+        type: ledger.type,
+        payload: { usage, response_id: 'private-' + n + '-' + i },
+      })),
+    ]
+    await writeFile(join(root, n + '.jsonl'), lines.map((row) => JSON.stringify(row)).join('\n'))
+  }
+  const env = {
+    HOME: dir,
+    USERPROFILE: dir,
+    APPDATA: dir,
+    LOCALAPPDATA: dir,
+    SystemRoot: process.env.SystemRoot,
+  }
+  const entry = resolve('server/scanner.mjs')
+  const launch = async (...args) =>
+    (await promisify(execFile)(process.execPath, ['--no-warnings', ...args], { cwd: dir, env })).stdout
+  const offline = await unpack(await launch(entry))
+  const raw = await launch(
+    '--input-type=module',
+    '--eval',
+    'import {sendScan} from ' + JSON.stringify(pathToFileURL(entry).href) + ';await sendScan({})',
+  )
+  const live = await receiveScan(raw)
+  assert.deepEqual({ ...live, readAt: offline.readAt }, offline)
+  assert.equal(live.files.flatMap((f) => f.events).length, 132)
+  assert.doesNotMatch(JSON.stringify(live), /private-|\.jsonl/)
+
+  const parts = JSON.parse(zstdDecompressSync(Buffer.from(raw, 'base64')))
+  assert.equal(parts.length, 3)
+  const packet = (value) => zstdCompressSync(JSON.stringify(value)).toString('base64')
+  const report = parts.at(-1)
+  const refs = report.files.filter((f) => Number.isInteger(f.events))
+  assert.equal(refs.length, 2)
+  await assert.rejects(receiveScan(packet([parts[0], report])), /Invalid scan/)
+  await assert.rejects(receiveScan(packet([parts[0], parts[1], [], report])), /Invalid scan/)
+  refs[0].events = refs[1].events
+  await assert.rejects(receiveScan(packet(parts)), /Invalid scan/)
+})
+
+test('progress accepts only file counts across split stderr lines and retains SSH errors', async () => {
+  const updates = []
+  const onProgress = (p) => updates.push(p)
+  const script = [
+    "process.stderr.write('private-path\\nAW 2')",
+    "setTimeout(()=>process.stderr.write('1 99\\r\\nAW 100 99\\nAW 22 99\\n'),20)",
+    "process.stdout.write('scan')",
+  ].join(';')
+  assert.equal(await run(process.execPath, ['-e', script], { onProgress }), 'scan')
+  assert.deepEqual(updates, [
+    { done: 21, total: 99 },
+    { done: 22, total: 99 },
+  ])
+  await assert.rejects(
+    run(process.execPath, ['-e', "process.stderr.write('Permission denied');process.exitCode=1"], {
+      onProgress,
+    }),
+    /Permission denied/,
+  )
 })
 
 test('Codex subtracts cached reads and writes from input without adding reasoning twice', async () => {

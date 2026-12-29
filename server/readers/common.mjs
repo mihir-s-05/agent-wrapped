@@ -43,9 +43,10 @@ export function recordHandoff(file, time, task, parent, child, status) {
   ;(file.handoffs ??= []).push(row)
 }
 
-// These standard Codex envelopes never carry a turn or token ledger. Check
-// only the outer header. A marker inside a quoted tool result is irrelevant.
-const codexBody = /^\{(?:"timestamp":"[\dT:.Z+-]+",)?"type":"(?:response_item|compacted)"/
+// Only skip a known outer record. Recent Codex logs add an ordinal and
+// include tool output inside item_completed as well as response_item.
+const codexBody =
+  /^\{(?:"timestamp":"[\dT:.Z+-]+",)?(?:"ordinal":\d+,)?"type":"(?:response_item|compacted|event_msg","payload":\{"type":"(?:item_completed|item_started|exec_command_end|agent_message|user_message|agent_reasoning|mcp_tool_call_end|patch_apply_end))"/
 const codexMetadata =
   /"(?:session_meta|turn_context|token_usage_record|task_started|task_complete|turn_aborted|token_count)"/
 const tokenCount = Buffer.from('"token_count"')
@@ -53,7 +54,7 @@ const usage = Buffer.from('"usage"')
 const turnDuration = Buffer.from('"turn_duration"')
 
 // Skip non-usage lines while they are still bytes. Tool payloads can be many MB.
-async function* logRecords(path, file) {
+async function* logRecords(path, file, sizeHint) {
   const codex = file.source !== 'records' && file.provider === 'codex'
   const claude = file.source !== 'records' && file.provider === 'claude'
   let pending = [],
@@ -71,7 +72,7 @@ async function* logRecords(path, file) {
       file.invalid++
     }
   }
-  for await (const chunk of chunks(path)) {
+  for await (const chunk of chunks(path, sizeHint)) {
     let offset = 0,
       end
     if (skip) {

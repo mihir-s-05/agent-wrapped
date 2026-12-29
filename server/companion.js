@@ -98,7 +98,11 @@ export function publicScan(scan, year, zone, allYears = false) {
   })
 }
 
-export async function prepareDevice({ local, id, route, os, year, zone, allYears }, inventoryFor) {
+export async function prepareDevice(
+  { local, id, route, os, year, zone, allYears },
+  inventoryFor,
+  onProgress,
+) {
   if (!Number.isInteger(year) || year < 2000 || year > 2099) throw Error('Invalid year')
   calendar(zone)
   let target, expected
@@ -114,7 +118,7 @@ export async function prepareDevice({ local, id, route, os, year, zone, allYears
   } else if (id != null || route != null) throw Error('Unexpected device selection.')
   let scan
   try {
-    scan = await scanHost(target, { expected })
+    scan = await scanHost(target, { expected }, onProgress)
     if (expected && scan.id !== expected) throw Error('Environment mismatch')
   } catch (e) {
     throw Error(safeError(e, !!target))

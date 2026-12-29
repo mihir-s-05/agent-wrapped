@@ -4,7 +4,9 @@
 
 The scanner runs on each selected computer. It looks for dated records inside the session files, including sessions that ran outside T3 Code. It ignores filesystem modification dates when deciding which year an entry belongs to. An app, configuration directory or installed plugin by itself adds nothing.
 
-For large histories, the companion, local app and offline scanner read several files at once, starting with the largest archives. Each computer uses up to six workers, depending on its CPU, memory and history size. Every scan reads the files again. Agent Wrapped saves no scan cache.
+For large histories, the companion, local app and offline scanner read up to six session files at once, starting with the largest archives. Each computer sets its own limit based on its CPU, memory and history size. On machines with enough resources, the scanner can read a large T3 database while it looks for session files.
+
+The file count shows how many files the scanner has finished, including any it couldn’t read after a second try. A large archive can take longer than hundreds of small files. During a remote scan, the device sends batches of usage records back to your computer over SSH while it reads the next files. The scanner keeps no cache between scans.
 
 An agent is the app that ran a session. The model is what answered a request. For example, a GLM request in OpenCode appears under OpenCode in **Agents** and GLM in **Models**. The GLM Agent has its own reader too.
 

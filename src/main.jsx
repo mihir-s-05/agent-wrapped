@@ -5,7 +5,7 @@ import './theme.css'
 import './slides.css'
 import './agents.css'
 import { AgentButton, AgentLibrary } from './Agents.jsx'
-import { providerName } from './data.js'
+import { providerName, scanStatus } from './data.js'
 import { hosted } from './preferences.js'
 import { FileSources } from './pages/Files.jsx'
 import { Companion } from './companion/Companion.jsx'
@@ -23,6 +23,7 @@ function Cover({ data, start, open }) {
   const unavailable = data.active.some((s) => !s.info)
   const canPlay = !noUsage && !unavailable && !data.issue
   const waiting = requested && data.loading
+  const pending = data.active.filter((s) => s.loading && !s.info)
   const otherYears = noUsage && data.years.length && !unavailable && data.ready.length && !data.issue
   const empty = noUsage && !otherYears && !data.issue && !unavailable && data.ready.length
   const fallback = data.focus && noUsage ? 'agents' : otherYears ? 'calendar' : empty ? 'add' : 'sources'
@@ -117,7 +118,9 @@ function Cover({ data, start, open }) {
               ? 'Finding your computers…'
               : data.ready.length === data.active.length
                 ? 'Adding up your year…'
-                : `Reading sessions · ${data.ready.length} of ${data.active.length} ready`}
+                : pending.length === 1 && pending[0].progress
+                  ? scanStatus(pending[0].progress)
+                  : `Reading sessions · ${data.ready.length} of ${data.active.length} ready`}
           </button>
         )}
         {!welcome && !data.loading && !canPlay && (

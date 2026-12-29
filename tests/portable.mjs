@@ -80,14 +80,18 @@ export async function checkPortable(files) {
       await Promise.race([once(server.stdout, 'data'), stopped])
     }
     await startServer()
+    const updates = []
     const post = async (route, body = {}) => {
       if (['read', 'import', 'recap', 'forget'].includes(route)) {
         const params = route === 'import' ? { file: new Blob([body]) } : body
-        const answer = once(tab, 'message')
+        updates.length = 0
         tab.postMessage({ id: 1, action: route === 'recap' ? 'report' : route, params })
-        const [packet] = await answer
-        if (packet.error) throw Error(packet.error)
-        return packet.result
+        for (;;) {
+          const [packet] = await once(tab, 'message')
+          if (packet.error) throw Error(packet.error)
+          if (!packet.progress) return packet.result
+          updates.push(packet.progress)
+        }
       }
       const res = await fetch(hostname + '/api/' + route, {
         method: 'POST',
@@ -215,6 +219,8 @@ export async function checkPortable(files) {
     assert.deepEqual(picker.items, [{ name: 'example.jsonl', folder: false }])
     const add = { provider: 'custom:Workshop', path: '~/My sessions', mode: 'records' }
     const withAgent = await post('read', { id, add })
+    assert.deepEqual(updates[0], { done: 0, total: 2 })
+    assert.deepEqual(updates.at(-1), { done: 2, total: 2 })
     assert.equal(withAgent.locations.length, 1)
     assert.equal(withAgent.locations[0].files, 1)
     await assert.rejects(post('read', { id, route: 'different-host' }), /switching SSH hosts/)

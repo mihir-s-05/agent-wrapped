@@ -432,12 +432,12 @@ function antigravity(path, file) {
   })
 }
 
-export async function readSession(path, { key, provider, source, location }, links) {
+export async function readSession(path, { key, provider, source, location, size }, links) {
   const file = blankFile(key, provider, source, /\.zstd?$/i.test(path))
   if (location) file.location = location
   if (source === 'records') await records(path, file)
-  else if (provider === 'claude') await claude(logRecords(path, file), file)
-  else if (provider === 'codex') await codex(logRecords(path, file), file, links)
+  else if (provider === 'claude') await claude(logRecords(path, file, size), file)
+  else if (provider === 'codex') await codex(logRecords(path, file, size), file, links)
   else if (source === 'editor:ag-index') antigravityIndex(path, file)
   else if (source === 'editor:ag-cli') {
     for await (const row of logRecords(path, file))

@@ -1,4 +1,4 @@
-import { gunzip } from 'node:zlib'
+import { gunzip, zstdDecompress } from 'node:zlib'
 import { promisify } from 'node:util'
 import { asset } from './assets.js'
 import { run, uid } from './discovery.js'
@@ -7,6 +7,8 @@ import { validLocation } from './formats.js'
 export { info, validate, LocationError } from './snapshot.js'
 
 const decompress = promisify(gunzip)
+const decodeLive = promisify(zstdDecompress)
+const maxOutputLength = 384 * 1024 * 1024
 const problems = {
   path: 'Enter an absolute path or a path starting with ~/.',
   broad: 'Choose a session folder inside that location.',
@@ -16,10 +18,27 @@ const problems = {
   read: 'No dated sessions found. Check the agent and file format.',
 }
 export async function unpack(raw, allowEarlier = false) {
-  const snapshot = JSON.parse(
-    await decompress(Buffer.from(raw, 'base64'), { maxOutputLength: 384 * 1024 * 1024 }),
-  )
+  const snapshot = JSON.parse(await decompress(Buffer.from(raw, 'base64'), { maxOutputLength }))
   return externalSnapshot(snapshot, allowEarlier)
+}
+// Live scans end with the metadata for every file in discovery order.
+// Resolve each earlier event block exactly once before validating the scan.
+export async function receiveScan(raw) {
+  const blocks = JSON.parse(await decodeLive(Buffer.from(raw, 'base64'), { maxOutputLength }))
+  if (!Array.isArray(blocks)) throw Error('Invalid scan')
+  const report = blocks.pop()
+  if (!Array.isArray(report?.files)) throw Error('Invalid scan')
+  let remaining = blocks.length
+  for (const file of report.files) {
+    const index = file?.events
+    if (Array.isArray(index)) continue
+    if (!Number.isSafeInteger(index) || !Array.isArray(blocks[index])) throw Error('Invalid scan')
+    file.events = blocks[index]
+    blocks[index] = null
+    remaining--
+  }
+  if (remaining) throw Error('Invalid scan')
+  return externalSnapshot(report)
 }
 const posixNode = `export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if command -v node >/dev/null; then exec node --no-warnings --input-type=module -; fi
@@ -38,26 +57,26 @@ export function safeError(err, remote) {
     return 'The machine didn’t answer. Check its connection and try again.'
   if (/Environment mismatch/.test(msg))
     return 'The machine does not match this T3 environment. Choose another SSH host.'
-  if (/Node missing|not recognized|createZstdDecompress|node:sqlite/i.test(msg))
+  if (/Node missing|not recognized|createZstd|node:sqlite/i.test(msg))
     return 'The scanner needs Node.js 22.16 or newer on this machine.'
   return remote
     ? 'Couldn’t scan over SSH. Check the host, operating system and Node installation.'
     : 'Couldn’t read the local session folders.'
 }
-export async function scanHost(route, options) {
+export async function scanHost(route, options, onProgress) {
   // Give the bundled scanner a real module URL so its workers can load it
   // even over SSH. Only the shipped code goes in the URL, never scan inputs.
   const source = (await asset('scanner.mjs')).toString('base64')
   // Keep the error message at the start of stderr. An uncaught stack
   // would print the entire module URL before the actual failure.
   const input = `try {
-  const { printScan } = await import('data:text/javascript;base64,${source}')
-  await printScan(${JSON.stringify(options)})
+  const { sendScan } = await import('data:text/javascript;base64,${source}')
+  await sendScan(${JSON.stringify(options)}, ${!!onProgress} && ((done, total) => console.error('AW', done, total)))
 } catch (error) {
   console.error(String(error.message).slice(0, 512))
   process.exitCode = 1
 }\n`
-  const config = { input, timeout: 360000, limit: 128 * 1024 * 1024 }
+  const config = { input, timeout: 360000, limit: 128 * 1024 * 1024, onProgress }
   const raw = route
     ? await run(
         'ssh',
@@ -80,12 +99,12 @@ export async function scanHost(route, options) {
         config,
       )
     : await run(process.execPath, ['--no-warnings', '--input-type=module', '-'], config)
-  return unpack(raw)
+  return receiveScan(raw)
 }
 
 // The caller supplies the paths selected in this tab. Nothing from one
 // request is used to answer a later request, even for the same device.
-export async function collect({ env, route, locations = [], add }) {
+export async function collect({ env, route, locations = [], add, onProgress }) {
   if (!env?.local && !route) throw Error('Select a machine.')
   if (env?.local && route) throw Error('Unexpected machine.')
   if (!Array.isArray(locations) || (!env && (locations.length || add)))
@@ -99,7 +118,11 @@ export async function collect({ env, route, locations = [], add }) {
     paths.push({ provider, mode, path, key })
   }
   const withoutT3 = env?.local ? env.id === 'local-host' : env?.id === 'peer-' + route?.key
-  const snap = await scanHost(route, { expected: withoutT3 ? null : env?.id, locations: paths })
+  const snap = await scanHost(
+    route,
+    { expected: withoutT3 ? null : env?.id, locations: paths },
+    onProgress,
+  )
   snap.id = snap.id || (env?.local ? 'local-host' : 'peer-' + route.key)
   if (env && snap.id !== env.id) throw Error('Environment mismatch')
   if (snap.unchanged.length) throw Error('Incomplete snapshot')

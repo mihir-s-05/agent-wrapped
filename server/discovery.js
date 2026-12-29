@@ -11,7 +11,11 @@ export const base = process.env.T3CODE_HOME || join(homedir(), '.t3')
 export const dir = join(base, 'userdata')
 export const uid = (s) => createHash('sha256').update(s).digest('hex').slice(0, 24)
 export { validId } from './catalog.js'
-export function run(file, args, { input = '', timeout = 45000, limit = 24 * 1024 * 1024 } = {}) {
+export function run(
+  file,
+  args,
+  { input = '', timeout = 45000, limit = 24 * 1024 * 1024, onProgress } = {},
+) {
   return new Promise((resolve, reject) => {
     const child = spawn(file, args, { windowsHide: true, timeout })
     const chunks = []
@@ -22,8 +26,20 @@ export function run(file, args, { input = '', timeout = 45000, limit = 24 * 1024
       if (length <= limit) chunks.push(b)
       else child.kill()
     })
+    let partial = ''
     child.stderr.on('data', (b) => {
-      if (stderr.length < 2000) stderr += b
+      if (!onProgress) {
+        if (stderr.length < 2000) stderr += b.toString().slice(0, 2000)
+        return
+      }
+      // SSH may split a line between packets. Only forward file counts.
+      const lines = (partial + b.toString()).split(/\r?\n/)
+      partial = lines.pop().slice(0, 2000)
+      for (const line of lines) {
+        const count = /^AW (\d{1,9}) (\d{1,9})$/.exec(line)
+        if (count && +count[1] <= +count[2]) onProgress({ done: +count[1], total: +count[2] })
+        else if (stderr.length < 2000) stderr += line.slice(0, 2000) + '\n'
+      }
     })
     child.stdin.on('error', () => {})
     child.on('error', reject)
@@ -35,7 +51,7 @@ export function run(file, args, { input = '', timeout = 45000, limit = 24 * 1024
             .replace(/^\uFEFF/, '')
             .trim(),
         )
-      else reject(Error(signal ? 'Timed out' : stderr || 'Command unavailable'))
+      else reject(Error(signal ? 'Timed out' : stderr + partial || 'Command unavailable'))
     })
     child.stdin.end(input)
   })

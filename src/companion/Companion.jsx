@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { Wordmark } from '../Controls.jsx'
 import { api } from '../api.js'
-import { integer, logoPath, providerName } from '../data.js'
+import { integer, logoPath, providerName, scanStatus } from '../data.js'
 import { receiveConnection } from './channel.js'
 
 const local = { key: 'here', local: true, label: 'This computer' }
@@ -79,11 +79,11 @@ function Results({ items, results, year }) {
         const result = results[item.key]
         return (
           <div key={item.key} className="device-choice">
-            {result?.error ? <X /> : result ? <Check /> : <LoaderCircle className="loading" />}
+            {result?.error ? <X /> : result?.raw ? <Check /> : <LoaderCircle className="loading" />}
             <span>
               <strong>{item.label}</strong>
-              {!result ? (
-                <small>Reading sessions…</small>
+              {!result || result.progress ? (
+                <small>{scanStatus(result?.progress)}</small>
               ) : result.error ? (
                 <small className="device-error">{result.error}</small>
               ) : (
@@ -220,7 +220,9 @@ function Picker({ connection }) {
         let result
         try {
           const { local, id, route, os } = item
-          result = await api('device', { local, id, route, os, year, zone, allYears })
+          result = await api('device', { local, id, route, os, year, zone, allYears }, (progress) =>
+            setResults((old) => ({ ...old, [item.key]: { progress } })),
+          )
         } catch (err) {
           result = { error: err.message }
         }

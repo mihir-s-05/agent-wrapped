@@ -12,6 +12,12 @@ export const totalOf = (totals) => tokenKeys.reduce((n, key) => n + totals[key],
 export const compact = (n) =>
   new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(n)
 export const integer = (n) => n.toLocaleString('en-US')
+export function scanStatus(progress) {
+  if (!progress) return 'Reading sessions…'
+  const { done, total } = progress
+  if (done === total) return 'Adding up sessions…'
+  return integer(done) + ' of ' + integer(total) + ' files'
+}
 export const percent = (n, total) =>
   n > 0 && n / total < 0.001 ? '<0.1%' : (total ? +((100 * n) / total).toFixed(1) : 0) + '%'
 export const dateLabel = (iso) =>

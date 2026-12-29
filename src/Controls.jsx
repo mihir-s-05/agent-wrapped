@@ -13,7 +13,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react'
-import { logoPath, integer, providerName } from './data.js'
+import { logoPath, integer, providerName, scanStatus } from './data.js'
 import { hosted, localZone, yearAt, outsideScan } from './preferences.js'
 
 export function Wordmark({ onClick }) {
@@ -168,7 +168,7 @@ function Source({ s, data }) {
   const skipped = info && info.invalid + info.unreadable + info.legacy > 0
   const manual = info?.locations?.filter((l) => l.mode === 'entry').length || 0
   const status = loading
-    ? 'Reading sessions…'
+    ? scanStatus(s.progress)
     : info
       ? integer(info.files) +
         (info.files === 1 ? ' file · ' : ' files · ') +

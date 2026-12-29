@@ -25,8 +25,18 @@ const vite = dev
     ).createServer({ server: { middlewareMode: true, hmr: false }, appType: 'spa' })
   : null
 function json(res, data, status = 200) {
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+  if (!res.headersSent) res.writeHead(status, { 'Content-Type': 'application/json' })
   res.end(JSON.stringify(data))
+}
+// The local UI can opt into newline-delimited progress on the same request.
+// The last object is the normal result or error. No scan ID or polling.
+function updates(req, res) {
+  if (req.headers.accept !== 'application/x-ndjson') return
+  return (counts) => {
+    if (res.destroyed || res.writableEnded) return
+    if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
+    res.write(JSON.stringify(counts) + '\n')
+  }
 }
 async function api(req, res) {
   if (
@@ -51,7 +61,7 @@ async function api(req, res) {
   if (req.url === '/api/devices') return json(res, deviceList(await discover()))
   if (req.url === '/api/device') {
     try {
-      return json(res, await prepareDevice(params, discover))
+      return json(res, await prepareDevice(params, discover, updates(req, res)))
     } catch (err) {
       return json(res, { error: err.message }, 400)
     }
@@ -90,10 +100,10 @@ async function api(req, res) {
   }
   if (key ? !route : !env?.local) return json(res, { error: 'Select an available environment.' }, 400)
   try {
-    const scan = await collect({ env, route, locations, add })
+    const scan = await collect({ env, route, locations, add, onProgress: updates(req, res) })
     // Large histories go straight to the tab's worker. The server never
     // retains a snapshot or a handle that can retrieve one.
-    if (!/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return json(res, scan)
+    if (res.headersSent || !/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return json(res, scan)
     const payload = JSON.stringify(scan)
     res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' })
     const gzip = createGzip({ level: 2 })

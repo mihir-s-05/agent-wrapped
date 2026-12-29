@@ -41,9 +41,11 @@ export function useSources() {
   const read = useCallback(
     async (source) => {
       const { id, route, os } = source
-      mergeSource(id, { loading: true, error: '' })
+      mergeSource(id, { loading: true, error: '', progress: null })
       try {
-        const info = await reader.request('read', { id, route, os })
+        const info = await reader.request('read', { id, route, os }, (progress) =>
+          mergeSource(id, { progress }),
+        )
         if (info.id !== id)
           throw Error(
             'This SSH host now points to a different environment. Select it again in Tailscale.',
@@ -139,11 +141,13 @@ export function useSources() {
   const ready = active.filter((s) => s.info)
   async function updateLocation(source, { add, remove }) {
     const { id, route, os } = source
-    mergeSource(id, { loading: true })
+    mergeSource(id, { loading: true, progress: null })
     try {
       const info = remove
         ? await reader.request('forget', { id, locationKey: remove })
-        : await reader.request('read', { id, route, os, add })
+        : await reader.request('read', { id, route, os, add }, (progress) =>
+            mergeSource(id, { progress }),
+          )
       if (info.id !== id) throw Error('Choose the SSH host for this computer in Environments.')
       mergeSource(id, { info, loading: false, ...(add ? { error: '' } : {}) })
       if (add) setSelected((ids) => (ids.includes(id) ? ids : [...ids, id]))
