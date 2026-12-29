@@ -8,6 +8,7 @@ import { AgentButton, AgentLibrary } from './Agents.jsx'
 import { providerName } from './data.js'
 import { hosted } from './preferences.js'
 import { FileSources } from './pages/Files.jsx'
+import { Companion } from './companion/Companion.jsx'
 import { useRecap } from './useRecap.js'
 import { Wordmark, EnvironmentButton, CalendarSettings, Sources, About } from './Controls.jsx'
 import { Mascot } from './Mascot.jsx'
@@ -371,4 +372,6 @@ function App() {
     </main>
   )
 }
-createRoot(document.getElementById('root')).render(<App />)
+createRoot(document.getElementById('root')).render(
+  !hosted && location.pathname === '/connect' ? <Companion /> : <App />,
+)

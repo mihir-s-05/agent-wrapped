@@ -122,10 +122,12 @@ export function matchRoute(label, routes) {
 }
 async function peers() {
   const exe =
+    process.env.AW_TAILSCALE_BIN ||
     [
       '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
       join(process.env.ProgramFiles || 'C:\\Program Files', 'Tailscale', 'tailscale.exe'),
-    ].find(existsSync) || 'tailscale'
+    ].find(existsSync) ||
+    'tailscale'
   return JSON.parse(await run(exe, ['status', '--json'], { timeout: 5000 }))
 }
 async function links() {

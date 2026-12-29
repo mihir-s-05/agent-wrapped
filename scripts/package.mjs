@@ -20,6 +20,8 @@ for (const file of [
   'docs/credits.md',
   'src/data.js',
   'server/index.js',
+  'server/assets.js',
+  'server/companion.js',
   'server/collect.js',
   'server/calendar.js',
   'server/formats.js',
@@ -50,12 +52,13 @@ for (const name of assets) {
   const path = 'dist' + name
   add(path, await readFile(path))
 }
-const { name, version, engines } = JSON.parse(await readFile('package.json', 'utf8'))
+const { name, version, engines, homepage } = JSON.parse(await readFile('package.json', 'utf8'))
 add(
   'package.json',
   JSON.stringify(
     {
       name,
+      homepage,
       version,
       engines,
       type: 'module',

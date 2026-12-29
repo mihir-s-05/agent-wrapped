@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
-import { extname, resolve, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { asset, standalone, website } from './assets.js'
+import { allowedOrigin, deviceList, prepareDevice } from './companion.js'
+import { extname } from 'node:path'
 import { knownProvider } from './catalog.js'
 import { discover, validId } from './discovery.js'
 import { recap } from './calendar.js'
@@ -18,8 +18,7 @@ import {
 import { browse } from './locations.mjs'
 
 const port = Number(process.env.PORT || 4317)
-const dev = process.argv.includes('--dev')
-const dist = fileURLToPath(new URL('../dist/', import.meta.url))
+const dev = !standalone && process.argv.includes('--dev')
 const mime = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -54,6 +53,8 @@ async function api(req, res) {
     req.headers['content-type'] !== 'application/json'
   )
     return json(res, {}, 403)
+  if (standalone && !['/api/companion', '/api/device', '/api/devices'].includes(req.url))
+    return json(res, {}, 404)
   if (req.url === '/api/import') {
     let raw = ''
     for await (const chunk of req) {
@@ -71,19 +72,17 @@ async function api(req, res) {
     body += chunk
     if (body.length > 12000) return json(res, {}, 413)
   }
-  const {
-    year,
-    zone,
-    ids,
-    id,
-    route: key,
-    os,
-    refresh,
-    focus,
-    add,
-    path,
-    locationKey,
-  } = JSON.parse(body)
+  const params = JSON.parse(body)
+  if (req.url === '/api/companion') return json(res, { origin: allowedOrigin() })
+  if (req.url === '/api/devices') return json(res, deviceList(await inventoryFor(true)))
+  if (req.url === '/api/device') {
+    try {
+      return json(res, await prepareDevice(params, inventoryFor))
+    } catch (err) {
+      return json(res, { error: err.message }, 400)
+    }
+  }
+  const { year, zone, ids, id, route: key, os, refresh, focus, add, path, locationKey } = params
   if (req.url === '/api/browse') {
     try {
       return json(res, await browse(path))
@@ -159,17 +158,23 @@ const server = createServer(async (req, res) => {
     if (req.url === '/scanner.mjs') {
       res.setHeader('Content-Disposition', 'attachment; filename="scanner.mjs"')
       res.setHeader('Content-Type', 'application/octet-stream')
-      return res.end(await readFile(new URL('../dist/scanner.mjs', import.meta.url)))
+      return res.end(await asset('scanner.mjs'))
     }
+    res.setHeader('X-Frame-Options', 'DENY')
     if (vite) return vite.middlewares(req, res)
     res.setHeader(
       'Content-Security-Policy',
       "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
     )
     const path = new URL(req.url, 'http://' + host).pathname
-    const file = resolve(dist, path === '/' ? 'index.html' : '.' + path)
-    if (!file.startsWith(resolve(dist) + sep) || !mime[extname(file)]) return json(res, {}, 404)
-    const content = await readFile(file)
+    if (standalone && (path === '/' || path === '/index.html')) {
+      res.writeHead(302, { Location: '/connect', 'Cache-Control': 'no-store' })
+      return res.end()
+    }
+    const file = path === '/' || path === '/connect' ? 'index.html' : path.slice(1)
+    if (!/^(?:(?:assets|marks)\/)?[\w.-]+$/.test(file) || !mime[extname(file)]) return json(res, {}, 404)
+    if (file === 'index.html') res.setHeader('Cache-Control', 'no-store')
+    const content = await asset(file)
     res.writeHead(200, { 'Content-Type': mime[extname(file)], 'Content-Length': content.length })
     res.end(content)
   } catch (error) {
@@ -193,6 +198,14 @@ server.on('error', (err) => {
 })
 server.listen(port, '127.0.0.1', () => {
   console.log('Agent Wrapped   ' + address)
+  if (standalone) {
+    console.log(
+      'Return to ' +
+        (process.env.AW_SITE_URL || website) +
+        ' and click Open companion. Press Ctrl+C to stop.',
+    )
+    return
+  }
   if (!process.argv.includes('--open')) return
   const [command, ...args] =
     process.platform === 'win32'

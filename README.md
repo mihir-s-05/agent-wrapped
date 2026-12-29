@@ -4,20 +4,22 @@ Find your most-used coding agent, longest streak and busiest hour. Agent Wrapped
 
 **[Open Agent Wrapped](https://mihir-s-05.github.io/agent-wrapped/)** · [Download the local app](https://mihir-s-05.github.io/agent-wrapped/Agent-Wrapped.zip)
 
-On the website, choose **Make my recap** to open session files or folders. The page reads them on your device and forgets them when you reload. **Play demo** shows a sample year without opening any files.
+Choose **Make my recap → Find my agents** to scan this computer for [supported agents](docs/sources.md), including Claude Code, Codex, GitHub Copilot and Cursor. You can also choose files in the browser or try **Play demo**.
 
-Use the local app on macOS, Windows or Linux to find logs automatically and connect computers through T3 Code or Tailscale. Both versions count sessions outside T3 Code.
+**Use T3 Code?** The companion lists all the environments linked to this computer. Pick the ones you want to scan over SSH. Each scan checks the agents’ own session folders, including sessions you started outside T3. You can also pick Tailscale computers. A single computer needs no T3 account.
 
 **Unofficial project.** Agent Wrapped is independent of T3 Code, OpenAI, Anthropic and the other providers. [Credits and product marks](docs/credits.md)
 
 ## Use the website
 
-1. [Open the site](https://mihir-s-05.github.io/agent-wrapped/) and choose a year and time zone with the year sticker.
-2. Select **Make my recap**. Choose individual logs or a folder such as `~/.codex/sessions` or `~/.claude/projects`. To combine computers, open their `.awr` scans together.
-3. If the site can’t identify a log, click **Add agent** and choose its format. You can also enter a session by hand.
-4. Play the recap and choose **Save card** on the last chapter to download a PNG.
+1. [Open the site](https://mihir-s-05.github.io/agent-wrapped/) and choose **Make my recap → Find my agents**. Check the calendar year and time zone.
+2. Download [companion.mjs](https://mihir-s-05.github.io/agent-wrapped/companion.mjs) and run `node companion.mjs` from the download folder. It works on macOS, Windows and Linux with [Node.js](https://nodejs.org/) 22.16 or newer. Skip this step if the latest local app is running.
+3. Click **Open companion**. Choose **Scan this computer** or **Find linked devices**. Remote scans need SSH access and Node.js on each computer.
+4. Review the results and choose **Send to recap**. Click **Play my recap** in the original tab. Choose **Save card** on the last chapter for a PNG.
 
-[Finding your files and scanning other computers](docs/guide.md#use-the-website)
+**Without the companion**, use **Choose files** or **Open folder** in the browser. You can combine [offline scans](docs/guide.md#open-an-offline-scan), open logs from different agents, or use **Add agent** for a missing session.
+
+[Connection help and file locations](docs/guide.md#use-the-website)
 
 ## Run the local app
 
@@ -45,7 +47,9 @@ Open [Agent Wrapped](http://127.0.0.1:4317). Keep the terminal open while you us
 
 ## Privacy
 
-The website reads selected files in a browser worker. It sends no logs or usage data to GitHub. **Files → Clear all** drops the selection.
+The website builds your recap in the browser. GitHub serves the page and downloads. It receives no session logs or usage data. Use **Files → Clear all** or reload to start over.
+
+The companion sends a copy of the usage data to the original tab only when you choose **Send to recap**. By default it includes just the selected calendar year. Machine names, paths and T3 credentials stay out of the recap. Press Ctrl+C to stop the companion.
 
 The local server listens on your computer. The scanner returns counts, timestamps, model names and opaque identifiers. Prompts and replies stay on the computer that recorded them.
 
@@ -55,20 +59,22 @@ The local app stores scans, paths you add and manual entries in `~/.agent-wrappe
 
 Run `npm ci` first. The React interface lives in `src/`. The local API and scanner live in `server/`, with log readers in `server/readers/`.
 
-| Command                | Purpose                                                                                       |
-| ---------------------- | --------------------------------------------------------------------------------------------- |
-| `npm run dev`          | Run Vite and the local API. Restart after editing the scanner.                                |
-| `npm test`             | Test the readers, calendar and counting rules.                                                |
-| `npm run check`        | Check formatting, run unit tests, build the ZIP and test it in a temporary home directory.    |
-| `npm run test:ui`      | Test the interface with synthetic histories and an empty account.                             |
-| `npm run package`      | Build `release/Agent-Wrapped.zip` for all three platforms.                                    |
-| `npm run build:pages`  | Build the static website in `site/` with the scanner and ZIP.                                 |
-| `npm run test:pages`   | Test the website under a project path, then disconnect the browser before opening test files. |
-| `npm run deploy:pages` | Build the website and push just its public files to the `gh-pages` branch of `origin`.        |
-| `npm run banner`       | Render the README banner from the mascot and bundled font using Playwright Chromium.          |
+| Command                | Purpose                                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| `npm run dev`          | Run Vite and the local API. Restart after editing the scanner.                             |
+| `npm test`             | Test the readers, calendar and counting rules.                                             |
+| `npm run check`        | Check formatting, run unit tests, build the ZIP and test it in a temporary home directory. |
+| `npm run test:ui`      | Test the interface with synthetic histories and an empty account.                          |
+| `npm run package`      | Build `release/Agent-Wrapped.zip` for all three platforms.                                 |
+| `npm run build:pages`  | Build the website in `site/` with the companion, offline scanner and ZIP.                  |
+| `npm run test:pages`   | Test the companion on a separate origin, then run the file and recap tests offline.        |
+| `npm run deploy:pages` | Build the website and push just its public files to the `gh-pages` branch of `origin`.     |
+| `npm run banner`       | Render the README banner from the mascot and bundled font using Playwright Chromium.       |
 
 Run `npx playwright install chromium` for the UI tests or to rebuild the banner. To run the tests in WebKit or Firefox, install the corresponding Playwright browser and set `AW_BROWSER` to `webkit` or `firefox`.
 
-To publish a fork, run `npm run deploy:pages` and choose **Settings → Pages → Deploy from a branch → `gh-pages` → `/ (root)`** on GitHub. Run the command again to publish updates. The build uses relative URLs, so it also works under a different repository name.
+To publish a fork, set `homepage` in `package.json` to your HTTPS site URL. The companion accepts requests from that origin alone. For local testing, set `AW_SITE_URL` to the URL of a loopback site when starting the companion.
+
+Run `npm run deploy:pages` and choose **Settings → Pages → Deploy from a branch → `gh-pages` → `/ (root)`** on GitHub. Run the command again to publish updates. The build uses relative URLs, so it also works under a different repository name.
 
 Keep personal cards, recordings and local data in the ignored `exports/` folder. Use synthetic examples in tests.

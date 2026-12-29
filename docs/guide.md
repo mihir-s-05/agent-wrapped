@@ -4,6 +4,22 @@
 
 [Open Agent Wrapped](https://mihir-s-05.github.io/agent-wrapped/) in a recent browser. **Play demo** uses fictional sessions. **Exit demo** returns to the start.
 
+### Find your agents automatically
+
+1. Select **Make my recap → Find my agents**. Check the year and time zone. The default is the current calendar year on your device.
+2. Download [companion.mjs](https://mihir-s-05.github.io/agent-wrapped/companion.mjs). In a terminal in the download folder, run `node companion.mjs`. Keep the terminal open. The companion needs [Node.js](https://nodejs.org/) 22.16 or newer. If you already have the latest local app running, you can use it instead.
+3. Go back to the website and click **Open companion**. Only **This computer** starts checked. Choose **Scan this computer** to find supported agents without a T3 account.
+4. To include more computers, select **Find linked devices** before scanning. **Select all linked** checks the T3 Code environments with an available SSH route. You can select other Tailscale devices separately. Each computer needs Node.js and SSH access with a verified host key. The scanner checks native agent histories on every selected computer.
+5. Review the agents and counts by computer. The website receives results only when you select **Send to recap**. Devices with errors are skipped. The recap uses labels such as **Remote device 1**. Press Ctrl+C in the terminal when you finish.
+
+The companion uses the T3 links you already have on this computer. It never asks for a T3 login. If a device appears without a route, choose an alias under **SSH settings**, or [make an offline scan](#open-an-offline-scan). T3 access on its own doesn’t let the scanner read the other computer’s logs.
+
+If no window opens, allow pop-ups for the site. If the companion can’t connect, check its terminal. The default port is 4317. To use a different one, set `PORT` before starting the companion and change **Port** on the website to match. Both windows must be in the same browser on the computer running the companion.
+
+The default scan includes the selected year in your time zone. Check **Include other calendar years** to switch years or time zones later without rescanning. A new scan replaces the previous device scans. Files and manual entries remain in the tab.
+
+### Choose files yourself
+
 Choose **Make my recap** to open files or a session folder. Your browser may call this an upload. Agent Wrapped reads the files in the tab and makes no network requests with their contents. Reloading the page clears the recap, including manual entries.
 
 The folders below are inside your home folder. Press **Command + Shift + .** in the macOS file picker to show hidden folders. On Windows and Linux, turn on hidden files in the picker.
@@ -21,17 +37,17 @@ For a log the site doesn’t recognize, use **Add agent**, choose the agent and 
 
 ### Open an offline scan
 
-1. In **Files → Scan this or another computer**, download [scanner.mjs](https://mihir-s-05.github.io/agent-wrapped/scanner.mjs).
+1. In **Files → Scan a computer offline**, download [scanner.mjs](https://mihir-s-05.github.io/agent-wrapped/scanner.mjs).
 2. On each computer with session logs, run `node scanner.mjs --save` in the download folder with Node.js 22.16 or newer. The scanner writes `agent-wrapped.awr` there. Move or rename an older export first.
 3. Open the `.awr` files together on the website. Keep them private. They contain timestamps, model names, counts and hashed IDs.
 
-The browser can’t discover other computers or open SSH connections. For automatic scanning, [download the local app](https://mihir-s-05.github.io/agent-wrapped/Agent-Wrapped.zip).
+You can also open these files in the [local app](https://mihir-s-05.github.io/agent-wrapped/Agent-Wrapped.zip).
 
 ## Pick a year and your computers
 
 - Click the year sticker or the date in the footer. Dates start at midnight on January 1 in the selected time zone and end just before the next January 1. The default is your browser’s time zone. Changing the zone recalculates the entire recap, including your streak, from individual timestamps.
 - In the local app, **All environments** opens the machine picker. It lists the local machine and your T3 Code links. The app uses `t3 environment list --json` or read-only link metadata from the T3 database. On a Tailscale network it matches linked environment names to computers and SSH aliases. It verifies the T3 environment ID before scanning a matched host. Use **Scan details** to change the SSH host or OS.
-- **Tailscale** lists computers even if they have no T3 link. The app uses the installed Tailscale CLI. For WSL, configure a distinct SSH alias with the correct port in your SSH config. The SSH user needs access to the session folders and a recent Node.js on that machine. The scanner uses existing SSH keys and verified host keys, with no password prompts. T3’s authorization to read threads does not grant SSH access.
+- **Tailscale** lists computers even if they have no T3 link. The app uses the installed Tailscale CLI. Set `AW_TAILSCALE_BIN` to its path if the app can’t find it. For WSL, configure a distinct SSH alias with the correct port in your SSH config. The SSH user needs access to the session folders and a recent Node.js on that machine. The scanner uses existing SSH keys and verified host keys, with no password prompts. T3’s authorization to read threads does not grant SSH access.
 - **Import** works without SSH. Download the scanner from the site, copy it to the computer and run `node scanner.mjs --save`. Import the resulting `agent-wrapped.awr` file on the first computer. The scanner will not overwrite a previous export. Keep this file private. Reloading the page drops the import from your selection. Stopping the server discards it from memory.
 - Refresh reads changed logs again. First scans of large compressed archives can take a couple of minutes. You can play with any subset of available computers while another machine loads.
 
@@ -70,6 +86,8 @@ Click **Play my recap** to start. Each chapter stays up for ten seconds. Use the
 
 The local server listens on IPv4 loopback. The site bundles its fonts and logos. Reading T3 links and Tailscale status uses their installed clients. Remote collection sends the scanner over SSH and returns timestamps, opaque identifiers, model names and counts. It leaves session files alone and installs nothing remotely. The scanner uses T3 settings to look up the client ID for custom ACP instances. It does not export settings, credentials, prompts, replies, file contents or tool arguments.
 
-The computer serving the site stores scan results, paths you add and manual entries under `~/.agent-wrapped/sessions`. Future scans recheck your added paths. Clearing this directory with the server stopped also removes your manual entries and saved paths. Browser storage holds your time zone and saved SSH selections. Keep scan exports private. The portable ZIP contains no scan data, personal cards or recordings.
+The companion keeps results in memory. The two windows verify each other’s origin, then use a private browser channel. The companion sends the approved activity times, counts, agent and model names, and hashed identifiers directly to the recap tab. The tab clears its data when you reload. GitHub receives no scan results.
+
+The full local app stores scan results, paths you add and manual entries under `~/.agent-wrapped/sessions`. Future scans recheck your added paths. Clearing this directory with the server stopped also removes your manual entries and saved paths. Browser storage holds your time zone and saved SSH selections. Keep scan exports private. The portable ZIP contains no scan data, personal cards or recordings.
 
 [Supported agents and counting rules](sources.md) · [Back to the README](../README.md)

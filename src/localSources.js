@@ -1,6 +1,7 @@
+import './companion/companion.css'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { safeRead, save } from './preferences.js'
-async function api(path, params) {
+export async function api(path, params) {
   const response = await fetch('/api/' + path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Agent-Wrapped': '1' },

@@ -88,7 +88,14 @@ export async function checkPortable(files) {
         await readFile(join(dir, dirname(name), target))
       }
     }
+    const pkg = JSON.parse(await readFile(join(folder, 'package.json'), 'utf8'))
+    assert.equal((await post('companion')).origin, new URL(pkg.homepage).origin)
+    assert.equal(await (await fetch(hostname + '/connect')).text(), page)
+    const device = await post('device', { local: true, year: 2026, zone: 'UTC' })
+    assert.equal(device.sessions, 1)
+    assert.deepEqual(device.agents, ['copilot'])
     const listing = await post('sources')
+    assert.equal(listing.sources.find((s) => s.local).info, null)
     const { id } = listing.sources.find((source) => source.local)
     const info = await post('read', { id })
     assert.equal(info.unreadable, 0)

@@ -88,6 +88,7 @@ export function useSources() {
     notice,
     clear,
     tryDemo: (year) => change('demo', { year }),
+    receiveScans: (scans, scope) => change('companion', { scans, scope }),
     openFiles: (inputs) => change('files', { inputs }),
     removeSource: (id) => change('remove', { id }),
     updateLocation: (source, { add, remove }) =>

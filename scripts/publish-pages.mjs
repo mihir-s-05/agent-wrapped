@@ -9,7 +9,15 @@ const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' 
 const remote = git('.', 'remote', 'get-url', '--push', 'origin')
 const revision = git('.', 'rev-parse', '--short', 'HEAD')
 const branch = 'gh-pages'
-const files = ['index.html', 'mark.svg', 'credits.txt', '.nojekyll', 'scanner.mjs', 'Agent-Wrapped.zip']
+const files = [
+  'index.html',
+  'mark.svg',
+  'credits.txt',
+  '.nojekyll',
+  'scanner.mjs',
+  'companion.mjs',
+  'Agent-Wrapped.zip',
+]
 const assets = await readdir('site/assets', { withFileTypes: true })
 for (const asset of assets) {
   if (!asset.isFile() || !/^(?:index|worker|sql-wasm-browser)-[-\w]+\.(?:css|js|wasm)$/.test(asset.name))

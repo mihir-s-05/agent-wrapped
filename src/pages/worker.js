@@ -1,6 +1,6 @@
 import { recap } from '../../server/calendar.js'
 import { info, validEntry, withEntry } from '../../server/snapshot.js'
-import { emptyScan, importFiles } from './imports.js'
+import { emptyScan, importFiles, unpack } from './imports.js'
 import { uid } from './reader-io.js'
 import { demoScan } from './demo.js'
 
@@ -8,7 +8,8 @@ import { demoScan } from './demo.js'
 // selected files and entries the visitor typed go back to the main thread.
 const sources = new Map()
 function update(changed = [], skipped = 0) {
-  const items = [...sources.values()].map(({ scan, kind, name }) => ({
+  const items = [...sources.values()].map(({ scan, kind, name, scope }) => ({
+    scope,
     id: scan.id,
     info: info(scan),
     label: kind,
@@ -47,6 +48,29 @@ async function handle(action, p, progress) {
     sources.delete('sample')
     sources.set('manual', { scan, kind: 'Manual sessions', name: 'Entered by hand' })
     return update(['manual'])
+  }
+  if (action === 'companion') {
+    // Validate the full batch before replacing a previous scan. File imports
+    // and sessions typed by hand remain independent of companion refreshes.
+    const next = []
+    let remote = 0
+    try {
+      if (!Array.isArray(p.scans) || !p.scans.length) throw Error()
+      for (const item of p.scans) {
+        if (typeof item.raw !== 'string' || typeof item.local !== 'boolean') throw Error()
+        const scan = await unpack(new Blob([item.raw]))
+        if (item.local && next.some((entry) => entry.scan.id === 'device-local')) throw Error()
+        const name = item.local ? 'This computer' : 'Remote device ' + ++remote
+        scan.id = item.local ? 'device-local' : 'device-' + remote
+        next.push({ scan, kind: name, name, scope: p.scope })
+        progress(next.length, p.scans.length)
+      }
+    } catch {
+      throw Error('Couldn’t read the scan. Download the latest companion and try again.')
+    }
+    for (const id of sources.keys()) if (id === 'sample' || id.startsWith('device-')) sources.delete(id)
+    for (const item of next) sources.set(item.scan.id, item)
+    return update(next.map((item) => item.scan.id))
   }
   if (action === 'files') {
     const { scans, skipped } = await importFiles(p, progress)

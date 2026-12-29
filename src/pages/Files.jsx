@@ -11,6 +11,8 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react'
+import { outsideScan } from '../preferences.js'
+import { Connect, ScanButton } from './Connect.jsx'
 import { Dialog, LocalApp } from '../Controls.jsx'
 import { integer, providerName } from '../data.js'
 
@@ -81,7 +83,7 @@ function Help() {
       </details>
       <details>
         <summary>
-          <Download /> Scan this or another computer
+          <Download /> Scan a computer offline
         </summary>
         <p>
           Run this scanner on each computer with Node.js 22.16 or newer. It checks agent logs and T3 Code
@@ -99,7 +101,7 @@ function Help() {
       </details>
       <details>
         <summary>
-          <Laptop /> Connect T3 Code or Tailscale
+          <Laptop /> Run the full app locally
         </summary>
         <p>
           Use the local app for automatic discovery and SSH. Install Node.js 22.16 or newer, extract the
@@ -114,6 +116,8 @@ function Help() {
 export function FileSources({ data, onClose, go, add, start }) {
   const [error, setError] = useState('')
   const [over, setOver] = useState(false)
+  const [connecting, setConnecting] = useState(false)
+  const shifted = outsideScan(data.active, data.year, data.zone)
   const hasSources = data.sources.length > 0
   const otherYear = Boolean(data.years.length && !data.stats.sessions && !data.loading)
   const noHistory = data.active.length > 0 && !data.loading && !data.stats.sessions && !data.years.length
@@ -132,6 +136,7 @@ export function FileSources({ data, onClose, go, add, start }) {
         data.setFocus(null)
       })
   }
+  if (connecting) return <Connect data={data} back={() => setConnecting(false)} onClose={onClose} />
   return (
     <Dialog
       title={hasSources ? 'Your files' : 'Make your recap'}
@@ -139,8 +144,22 @@ export function FileSources({ data, onClose, go, add, start }) {
       className="files-dialog"
     >
       <p className="file-privacy">
-        <ShieldCheck size={22} /> Your files stay in this tab until you reload.
+        <ShieldCheck size={22} /> Your data stays in this tab until you reload.
       </p>
+      <ScanButton
+        busy={data.busy}
+        compact={hasSources}
+        open={() => {
+          setError('')
+          setConnecting(true)
+        }}
+      />
+      {!hasSources && <div className="files-or">or add logs yourself</div>}
+      {shifted && (
+        <p className="warning" role="status">
+          Your calendar changed. Scan again to include the full year in this time zone.
+        </p>
+      )}
       <div
         className={'drop-files' + (over ? ' drag-over' : '')}
         onDragOver={(e) => {
@@ -221,6 +240,8 @@ export function FileSources({ data, onClose, go, add, start }) {
               <span>
                 {source.name}
                 <small>
+                  {source.scope &&
+                    source.scope.year + ' · ' + source.scope.zone.replaceAll('_', ' ') + ' · '}
                   {source.id.startsWith('import-') &&
                     source.label +
                       ' · ' +

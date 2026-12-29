@@ -18,3 +18,6 @@ export const save = (k, v) => {
     /* Private browsing */
   }
 }
+
+export const outsideScan = (sources, year, zone) =>
+  sources.some(({ scope }) => scope && (scope.year !== year || scope.zone !== zone))

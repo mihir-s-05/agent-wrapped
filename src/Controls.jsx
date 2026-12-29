@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { logoPath, integer, providerName } from './data.js'
-import { hosted, localZone, yearAt } from './preferences.js'
+import { hosted, localZone, yearAt, outsideScan } from './preferences.js'
 
 export function Wordmark({ onClick }) {
   return (
@@ -137,6 +137,12 @@ export function CalendarSettings({ data, onClose }) {
         January 1 through December 31, {year}. Each request counts on the day it happened in this time
         zone.
       </p>
+      {hosted && outsideScan(data.active, year, zone) && (
+        <p className="warning">
+          Your device scan covers a different calendar. Use Files → Find my agents to scan again for the
+          full year.
+        </p>
+      )}
       <button
         className="primary wide"
         onClick={() => {
@@ -518,8 +524,8 @@ export function About({ onClose }) {
       {hosted ? (
         <>
           <p>
-            Agent Wrapped reads the files you choose in this tab. Reload to clear your data. The local
-            app can also find session folders and connect to T3 Code environments over SSH.
+            Choose files or use the companion to scan this computer. It can also find linked T3 Code
+            environments and Tailscale devices. Remote scans use SSH. Reload to clear this tab.
           </p>
           <LocalApp />
           <a className="text-btn" href="./credits.txt" target="_blank" rel="noreferrer">

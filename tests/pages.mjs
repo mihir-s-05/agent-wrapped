@@ -11,11 +11,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { promisify } from 'node:util'
 import { zstdCompressSync } from 'node:zlib'
 import { chromium, webkit, firefox } from 'playwright'
+import { testCompanion } from './companion.mjs'
 
 const root = await mkdtemp(join(tmpdir(), 'aw-pages-'))
 const mounted = '/some-project/'
 const types = {
   '.html': 'text/html',
+  '.mjs': 'application/javascript',
   '.js': 'application/javascript',
   '.css': 'text/css',
   '.svg': 'image/svg+xml',
@@ -26,7 +28,10 @@ const assets = (await readdir('site/assets')).map((name) => 'assets/' + name)
 const server = createServer(async (req, res) => {
   requests.push([req.method, req.url])
   const name = req.url.slice(mounted.length) || 'index.html'
-  if (!req.url.startsWith(mounted) || !['index.html', 'mark.svg', ...assets].includes(name)) {
+  if (
+    !req.url.startsWith(mounted) ||
+    !['index.html', 'mark.svg', 'companion.mjs', ...assets].includes(name)
+  ) {
     res.writeHead(404).end()
     return
   }
@@ -261,6 +266,7 @@ try {
   for (const id of (process.env.AW_BROWSER || 'chromium').split(',')) {
     const browser = await { chromium, webkit, firefox }[id].launch()
     try {
+      await testCompanion(browser, { url, zone, year, root, raw })
       for (const [w, h] of [
         [1366, 768],
         [390, 844],

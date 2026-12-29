@@ -1,5 +1,7 @@
 import { readFile, writeFile, copyFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { build } from 'rolldown'
+import { unzipSync } from 'fflate'
 
 // Never copy the project directory, a session cache, or a user's exports.
 await copyFile('public/mark.svg', 'site/mark.svg')
@@ -47,3 +49,39 @@ for (const dep of [
   notices.push(dep + '\n' + (await readFile(join('node_modules', dep, 'LICENSE'), 'utf8')))
 }
 await writeFile('site/credits.txt', notices.join('\n\n'))
+
+// A single download for the website. Embed exactly the assets already allowed
+// into the portable ZIP. It runs with stock Node and never installs packages.
+const zip = unzipSync(await readFile('site/Agent-Wrapped.zip'))
+const distPrefix = 'Agent Wrapped/dist/'
+const assets = Object.fromEntries(
+  Object.entries(zip)
+    .filter(([name]) => name.startsWith(distPrefix))
+    .map(([name, bytes]) => [name.slice(distPrefix.length), Buffer.from(bytes).toString('base64')]),
+)
+const { homepage } = JSON.parse(await readFile('package.json', 'utf8'))
+const bundled = [
+  'export const standalone = true',
+  'export const website = ' + JSON.stringify(homepage),
+  'const files = ' + JSON.stringify(assets),
+  "export function asset(name){if(!Object.hasOwn(files,name)) throw Object.assign(Error('Not found'),{code:'ENOENT'}); return Buffer.from(files[name],'base64')}",
+].join('\n')
+const banner = ['Agent Wrapped companion. Run with Node.js 22.16 or newer.', ...notices]
+  .join('\n')
+  .split('\n')
+  .map((line) => '// ' + line)
+  .join('\n')
+await build({
+  input: 'server/index.js',
+  platform: 'node',
+  external: ['vite'],
+  plugins: [
+    {
+      name: 'companion-assets',
+      load(id) {
+        if (resolve(id) === resolve('server/assets.js')) return bundled
+      },
+    },
+  ],
+  output: { format: 'esm', file: 'site/companion.mjs', banner },
+})

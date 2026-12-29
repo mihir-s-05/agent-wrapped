@@ -1,3 +1,4 @@
+import { asset } from './assets.js'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { mkdir, readFile, writeFile, rename, unlink } from 'node:fs/promises'
@@ -116,6 +117,37 @@ async function addEntry(old, add) {
   return info(next)
 }
 
+// The companion requests a fresh scan. Only the local app supplies cache keys
+// or previously saved locations.
+export async function scanHost(route, options) {
+  const source = (await asset('scanner.mjs')).toString('utf8')
+  const input = source + '\nawait printScan(' + JSON.stringify(options) + ')\n'
+  const config = { input, timeout: 360000, limit: 128 * 1024 * 1024 }
+  const raw = route
+    ? await run(
+        'ssh',
+        [
+          '-T',
+          '-o',
+          'BatchMode=yes',
+          '-o',
+          'StrictHostKeyChecking=yes',
+          '-o',
+          'ClearAllForwardings=yes',
+          '-o',
+          'ForwardAgent=no',
+          '-o',
+          'ConnectTimeout=7',
+          '--',
+          route.name,
+          route.os === 'windows' ? 'node --no-warnings --input-type=module -' : posixNode,
+        ],
+        config,
+      )
+    : await run(process.execPath, ['--no-warnings', '--input-type=module', '-'], config)
+  return unpack(raw)
+}
+
 export function collect({ env, route, add }) {
   if (!env?.local && !route) throw Error('Select a machine.')
   if (env?.local && route) throw Error('Unexpected machine.')
@@ -145,32 +177,7 @@ export function collect({ env, route, add }) {
     const previous = new Map(old?.files.filter((f) => f.source !== 'manual').map((f) => [f.key, f]))
     const withoutT3 = env?.local ? env.id === 'local-host' : env?.id === 'peer-' + route?.key
     const options = { known: [...previous.keys()], expected: withoutT3 ? null : env?.id, locations }
-    const source = await readFile(new URL('../dist/scanner.mjs', import.meta.url), 'utf8')
-    const input = source + '\nawait printScan(' + JSON.stringify(options) + ')\n'
-    const config = { input, timeout: 360000, limit: 128 * 1024 * 1024 }
-    const raw = route
-      ? await run(
-          'ssh',
-          [
-            '-T',
-            '-o',
-            'BatchMode=yes',
-            '-o',
-            'StrictHostKeyChecking=yes',
-            '-o',
-            'ClearAllForwardings=yes',
-            '-o',
-            'ForwardAgent=no',
-            '-o',
-            'ConnectTimeout=7',
-            '--',
-            route.name,
-            route.os === 'windows' ? 'node --no-warnings --input-type=module -' : posixNode,
-          ],
-          config,
-        )
-      : await run(process.execPath, ['--no-warnings', '--input-type=module', '-'], config)
-    const snap = await unpack(raw)
+    const snap = await scanHost(route, options)
     snap.id = snap.id || (env?.local ? 'local-host' : 'peer-' + route.key)
     if (env && snap.id !== env.id) throw Error('Environment mismatch')
     if (!env) {

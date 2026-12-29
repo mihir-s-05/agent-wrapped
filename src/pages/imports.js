@@ -20,7 +20,7 @@ export function emptyScan(id) {
   }
 }
 
-async function unpack(file) {
+export async function unpack(file) {
   if (file.size > 128 * 1024 * 1024) throw Error()
   const raw = (await file.text()).trim()
   const binary = Buffer.from(raw, 'base64')
