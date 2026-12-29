@@ -654,14 +654,38 @@ function record(file, time, session, identity, model, parts) {
 		...parts
 	]);
 }
+function recordSpan(file, session, turn, start, end) {
+	if (!goodTime(start) || !goodTime(end) || start >= end) return;
+	const sid = hash(file.provider + "/" + (session || file.key));
+	const key = hash(sid + "/" + (turn ?? [start, end].join("/")));
+	(file.spans ??= []).push([
+		start,
+		end,
+		sid,
+		key
+	]);
+}
+function recordHandoff(file, time, task, parent, child, status) {
+	const from = nameOf(parent);
+	const to = nameOf(child);
+	if (!goodTime(time) || !task || from === "unknown" || to === "unknown" || from === to || /[\0-\x1f]/.test(from + to)) return;
+	const row = [
+		time,
+		hash(file.provider + "/task/" + task),
+		from,
+		to
+	];
+	if (status != null) row.push(status === "completed" ? 1 : 0);
+	(file.handoffs ??= []).push(row);
+}
 async function* logRecords(path, file) {
 	let pending = [], size = 0;
 	function decode(buf) {
 		if (!buf.length || buf.length === 1 && buf[0] === 13) return;
 		if (file.source !== "records" && file.provider === "codex") {
 			const prefix = buf.subarray(0, 200);
-			if (!prefix.includes("\"session_meta\"") && !prefix.includes("\"turn_context\"") && !prefix.includes("\"token_usage_record\"") && !buf.includes("\"token_count\"")) return;
-		} else if (file.source !== "records" && file.provider === "claude" && !buf.includes("\"usage\"")) return;
+			if (!prefix.includes("\"session_meta\"") && !prefix.includes("\"turn_context\"") && !prefix.includes("\"token_usage_record\"") && !prefix.includes("\"task_started\"") && !prefix.includes("\"task_complete\"") && !prefix.includes("\"turn_aborted\"") && !buf.includes("\"token_count\"")) return;
+		} else if (file.source !== "records" && file.provider === "claude" && !buf.includes("\"usage\"") && !buf.subarray(0, 250).includes("\"turn_duration\"")) return;
 		try {
 			return JSON.parse(buf.toString("utf8"));
 		} catch {
@@ -768,6 +792,7 @@ function columns(db, name) {
 const metrics = (u) => inputParts(u.inputTokens ?? u.input_tokens, u.outputTokens ?? u.output_tokens, u.cacheReadTokens ?? u.cache_read_tokens, u.cacheWriteTokens ?? u.cache_write_tokens);
 async function copilotEvents(records, file, session) {
 	let model, lastSummary;
+	const starts = /* @__PURE__ */ new Map();
 	const calls = [], live = [], messages = [];
 	for await (const row of records) {
 		const d = row.data || {}, at = numericTime(row.timestamp);
@@ -784,6 +809,13 @@ async function copilotEvents(records, file, session) {
 				break;
 			case "user.message":
 				messages.push([at, model]);
+				break;
+			case "assistant.turn_start":
+				if (d.turnId != null) starts.set(d.turnId, at);
+				break;
+			case "assistant.turn_end":
+				recordSpan(file, session, d.turnId, starts.get(d.turnId), at);
+				starts.delete(d.turnId);
 				break;
 			case "session.usage_record":
 			case "assistant.usage": {
@@ -840,11 +872,13 @@ function span(file, row) {
 	if (get("operation.name") !== "chat" && attrs["event.name"] !== "gen_ai.client.inference.operation.details") return;
 	const num = (name, alt) => Number(get("usage." + name) ?? get("usage." + alt) ?? 0);
 	const input = num("input_tokens"), output = num("output_tokens");
-	if (!count(input) || !count(output) || !input && !output) return;
 	const sid = get("conversation.id") || attrs["session.id"] || row.traceId || row.trace_id;
 	const id = get("response.id") || attrs["github.copilot.service_request_id"] || row.spanId || row.span_id;
 	const ns = row.endTimeUnixNano || row.timeUnixNano || row.startTimeUnixNano;
-	saveUsage(file, ns ? Math.trunc(Number(ns) / 1e6) : numericTime(row.timestamp || row.endTime || row.startTime), sid, id, get("response.model") || get("request.model"), inputParts(input, output, num("cache_read.input_tokens", "cache_read_input_tokens"), num("cache_write.input_tokens", "cache_creation.input_tokens")));
+	const time = ns ? Math.trunc(Number(ns) / 1e6) : numericTime(row.timestamp || row.endTime || row.startTime);
+	recordSpan(file, sid, id, row.startTimeUnixNano ? Math.trunc(Number(row.startTimeUnixNano) / 1e6) : numericTime(row.startTime), row.endTimeUnixNano ? Math.trunc(Number(row.endTimeUnixNano) / 1e6) : numericTime(row.endTime));
+	if (!count(input) || !count(output) || !input && !output) return;
+	saveUsage(file, time, sid, id, get("response.model") || get("request.model"), inputParts(input, output, num("cache_read.input_tokens", "cache_read_input_tokens"), num("cache_write.input_tokens", "cache_creation.input_tokens")));
 }
 async function copilot(path, file) {
 	if (file.source === "copilot:cli") return copilotEvents(logRecords(path, file), file, basename(dirname(path)));
@@ -1255,9 +1289,11 @@ function select(db, table, keys) {
 }
 function openMessage(file, m) {
 	const u = m.tokens;
-	if (!u || m.role !== "assistant") return;
+	if (m.role !== "assistant") return;
 	const model = m.modelID ?? m.model?.id ?? m.modelId ?? (typeof m.model === "string" ? m.model : null);
 	const session = m.sessionID ?? m.session_id ?? m.sessionId;
+	recordSpan(file, session, m.id, numericTime(m.time?.created ?? m.time_created), numericTime(m.time?.completed ?? m.end));
+	if (!u) return;
 	saveUsage(file, numericTime(m.time?.created ?? m.time_created ?? m.time?.completed), session, m.id, model, [
 		u.input ?? 0,
 		u.cache?.read ?? 0,
@@ -1274,12 +1310,14 @@ function opencode(db, file, available) {
 		const time = cols.has("time_created") ? "time_created" : "NULL";
 		const rows = db.prepare(`SELECT id, session_id,${time} as time_created,
    COALESCE(json_extract(data,'$.modelID'),json_extract(data,'$.model.id'),json_extract(data,'$.modelId')) AS model,
-   json_extract(data,'$.time.created') AS start,json_extract(data,'$.tokens') AS usage
+   json_extract(data,'$.time.created') AS start,json_extract(data,'$.time.completed') AS end,
+   json_extract(data,'$.tokens') AS usage
    FROM ${name} WHERE json_valid(data) AND ${kind}='assistant'`);
 		for (const r of rows.iterate()) {
 			const at = numericTime(r.start ?? r.time_created);
 			if (!r.usage) {
 				observe(file, at, r.session_id, r.model);
+				recordSpan(file, r.session_id, r.id, at, numericTime(r.end));
 				continue;
 			}
 			openMessage(file, {
@@ -1633,7 +1671,10 @@ function grok(file, r, ctx) {
 	} else {
 		const id = r.sessionId || ctx.id;
 		const turns = (r.turns || []).filter((t) => t?.endedAt || t?.startedAt);
-		if (turns.length) for (const t of turns) grokUsage(file, t.usage ?? t, numericTime(t.endedAt ?? t.startedAt), id, t.turnId ?? t.turnNumber ?? t.endedAt, t.modelId);
+		if (turns.length) for (const t of turns) {
+			recordSpan(file, id, t.turnId ?? t.turnNumber, numericTime(t.startedAt), numericTime(t.endedAt));
+			grokUsage(file, t.usage ?? t, numericTime(t.endedAt ?? t.startedAt), id, t.turnId ?? t.turnNumber ?? t.endedAt, t.modelId);
+		}
 		else if (r.session) {
 			grokUsage(file, r.session, numericTime(r.updatedAt ?? r.session.updatedAt), id, "snapshot", r.modelId);
 			file.approximate++;
@@ -1755,7 +1796,9 @@ async function records(path, file) {
 		for (const row of entries) {
 			if (!row || typeof row !== "object") continue;
 			const session = row.sessionId ?? row.session_id ?? row.conversation_id;
-			const time = numericTime(row.timestamp ?? row.created_at ?? row.createdAt ?? row.created ?? row.time);
+			const start = numericTime(row.startedAt ?? row.started_at);
+			const end = numericTime(row.completedAt ?? row.completed_at ?? row.endedAt);
+			const time = numericTime(row.timestamp ?? row.created_at ?? row.createdAt ?? row.created ?? row.time ?? end);
 			const usage = parts(row.usage ?? row);
 			if (!usage && !session) continue;
 			if (!goodTime(time)) {
@@ -1763,7 +1806,10 @@ async function records(path, file) {
 				continue;
 			}
 			const request = row.requestId ?? row.request_id ?? row.response_id ?? row.id;
-			saveUsage(file, time, session || fallback, request, row.model ?? row.modelId, usage);
+			const model = row.model ?? row.modelId;
+			recordSpan(file, session || fallback, request, start, end);
+			if (row.parentModel && request) recordHandoff(file, goodTime(end) ? end : time, request, row.parentModel, model);
+			saveUsage(file, time, session || fallback, request, model, usage);
 		}
 	}
 }
@@ -1797,8 +1843,59 @@ function codexTokens(u) {
 const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => b[i] === v);
 const plus = (a, b) => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => (a[i] ?? 0) + (b[i] ?? 0));
 const delta = (a, b) => a.map((v, i) => v - (b[i] ?? 0));
-async function codex(records, file) {
-	let session, model, previous, priorSignature, ledger = false, anchor = null, pending = [];
+function linkCodexSpawns(links) {
+	const sessions = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
+	const ordered = [...links].sort(([, a], [, b]) => (a.spawned || 0) - (b.spawned || 0));
+	for (const [file, { session, turns, spawned, ancestor }] of ordered) {
+		if (!sessions.has(session)) sessions.set(session, /* @__PURE__ */ new Map());
+		const index = sessions.get(session);
+		const copies = /* @__PURE__ */ new Set();
+		for (const turn of turns) {
+			const owner = owners.get(turn.id);
+			if (spawned && owner && owner !== session && (owner === ancestor || /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(turn.id))) {
+				copies.add(turn.span);
+				continue;
+			}
+			owners.set(turn.id, session);
+			index.set(turn.id, turn);
+		}
+		if (copies.size) file.spans = file.spans.filter((row) => !copies.has(row));
+	}
+	for (const [file, { parent, session, spawned }] of links) {
+		if (!parent || !sessions.has(parent) || parent === session) continue;
+		const sending = [...sessions.get(parent).values()].filter((t) => t.start <= spawned && spawned < t.end);
+		if (sending.length !== 1) continue;
+		const first = [...sessions.get(session).values()].sort((a, b) => a.start - b.start)[0];
+		if (!first || first.start < spawned) continue;
+		recordHandoff(file, first.end, "spawn/" + session, sending[0].model, first.model, first.status);
+	}
+}
+function codexInterval(began, payload, loggedEnd, forkedAt) {
+	const recordedStart = numericTime(payload.started_at ?? began?.started);
+	const recordedEnd = numericTime(payload.completed_at);
+	const precise = (recorded, logged) => !goodTime(recorded) || goodTime(logged) && Math.abs(recorded - logged) < 1e3 ? logged : recorded;
+	let start = precise(recordedStart, began?.at);
+	let end = precise(recordedEnd, loggedEnd);
+	const duration = count(payload.duration_ms) && payload.duration_ms > 0 ? payload.duration_ms : 0;
+	if (forkedAt) {
+		const second = Math.floor(forkedAt / 1e3) * 1e3;
+		if (recordedStart < second || recordedEnd < second) return;
+	}
+	if (duration) {
+		if (goodTime(recordedStart) && !goodTime(recordedEnd) && (!goodTime(end) || Math.abs(end - start - duration) >= 1e3)) end = start + duration;
+		else start = end - duration;
+	}
+	if (forkedAt && start < forkedAt) {
+		if (!goodTime(recordedStart) || start < forkedAt - 1e3) return;
+		start = forkedAt;
+		if (duration) end = start + duration;
+	}
+	if (goodTime(start) && goodTime(end) && start < end) return [start, end];
+}
+async function codex(records, file, links) {
+	const starts = /* @__PURE__ */ new Map();
+	const models = /* @__PURE__ */ new Map(), turns = [];
+	let session, parent, ancestor, model, forkedAt, previous, priorSignature, ledger = false, anchor = null, pending = [];
 	const emit = (t, p, id) => record(file, t, session, id ? "response/" + id : [
 		session,
 		t,
@@ -1816,10 +1913,38 @@ async function codex(records, file) {
 		if (!p) continue;
 		if (obj.type === "session_meta" && !session) {
 			session = p.id || p.session_id;
-			if (p.forked_from_id || p.source?.subagent?.thread_spawn?.parent_thread_id) anchor = t;
+			parent = p.source?.subagent?.thread_spawn?.parent_thread_id;
+			ancestor = p.forked_from_id || parent;
+			if (ancestor) {
+				anchor = t;
+				const created = numericTime(p.timestamp);
+				forkedAt = goodTime(created) ? created : t;
+			}
+		}
+		if (obj.type === "event_msg" && p.type === "task_started" && p.turn_id) starts.set(p.turn_id, {
+			at: t,
+			started: p.started_at
+		});
+		if (obj.type === "event_msg" && ["task_complete", "turn_aborted"].includes(p.type)) {
+			const interval = codexInterval(starts.get(p.turn_id), p, t, forkedAt);
+			starts.delete(p.turn_id);
+			if (interval) {
+				const [start, end] = interval;
+				recordSpan(file, session, p.turn_id, start, end);
+				if (links && p.turn_id) turns.push({
+					id: p.turn_id,
+					start,
+					end,
+					span: file.spans.at(-1),
+					model: models.get(p.turn_id),
+					status: p.type === "task_complete" && !p.error ? "completed" : "interrupted"
+				});
+			}
+			models.delete(p.turn_id);
 		}
 		if (obj.type === "turn_context") {
 			flushSamples();
+			if (links && p.turn_id && p.model) models.set(p.turn_id, p.model);
 			model = p.model || model;
 			ledger = false;
 		}
@@ -1879,6 +2004,13 @@ async function codex(records, file) {
 		emit(time, last);
 	}
 	flushSamples();
+	if (links && session && turns.length) links.set(file, {
+		session,
+		parent,
+		ancestor,
+		spawned: forkedAt,
+		turns
+	});
 }
 function claudeParts(u) {
 	return [
@@ -1891,6 +2023,11 @@ function claudeParts(u) {
 async function claude(records, file) {
 	const requests = /* @__PURE__ */ new Map();
 	for await (const r of records) {
+		if (r?.type === "system" && r.subtype === "turn_duration" && count(r.durationMs)) {
+			const end = numericTime(r.timestamp);
+			recordSpan(file, r.sessionId, r.uuid, end - r.durationMs, end);
+			continue;
+		}
 		const m = r?.message, u = m?.usage;
 		if (r?.type !== "assistant" || !u || m.model === "<synthetic>") continue;
 		const id = m.id || r.requestId ? [m.id, r.requestId].join(":") : r.uuid || [
@@ -2028,12 +2165,12 @@ function antigravity(path, file) {
 		}
 	});
 }
-async function readSession(path, { key, provider, source, location }) {
+async function readSession(path, { key, provider, source, location }, links) {
 	const file = blankFile(key, provider, source, /\.zst(d)?$/.test(path));
 	if (location) file.location = location;
 	if (source === "records") await records(path, file);
 	else if (provider === "claude") await claude(logRecords(path, file), file);
-	else if (provider === "codex") await codex(logRecords(path, file), file);
+	else if (provider === "codex") await codex(logRecords(path, file), file, links);
 	else if (source === "editor:ag-index") antigravityIndex(path, file);
 	else if (source === "editor:ag-cli") {
 		for await (const row of logRecords(path, file)) if (row.conversationId) observe(file, numericTime(row.timestamp), row.conversationId);
@@ -2093,21 +2230,28 @@ function t3Provider(driver, instance, registryId) {
 	}
 	return "acp";
 }
-function t3Turns(path) {
+function t3Instances(path) {
 	const instances = /* @__PURE__ */ new Map();
 	try {
 		const config = JSON.parse(readFileSync(join(dirname(path), "settings.json"), "utf8"));
 		for (const [id, entry] of Object.entries(config.providerInstances ?? {})) if (entry?.driver === "acpRegistry" && typeof entry.config?.agentId === "string") instances.set(id, entry.config.agentId);
 	} catch {}
+	return instances;
+}
+function t3Turns(path, instances = t3Instances(path)) {
 	return withDatabase(path, (db) => {
 		const files = /* @__PURE__ */ new Map();
+		const hasThreads = columns(db, "orchestration_v2_projection_threads").has("deleted_at") && columns(db, "orchestration_v2_projection_provider_turns").has("thread_id");
 		const rows = db.prepare(`SELECT p.provider_turn_id id, p.provider_thread_id thread,
     p.started_at started, p.completed_at ended,p.status, t.driver,t.provider_instance_id instance,
     json_extract(t.payload_json,'$.nativeThreadRef.nativeId') native,
+    json_extract(p.payload_json,'$.nativeTurnRef.nativeId') nativeTurn,
+    ${hasThreads ? "app.deleted_at" : "NULL"} deleted,
     json_extract(p.payload_json,'$.model') model,
     json_extract(p.payload_json,'$.turnTokenUsage') usage
     FROM orchestration_v2_projection_provider_turns p
     JOIN orchestration_v2_projection_provider_threads t USING(provider_thread_id)
+    ${hasThreads ? "LEFT JOIN orchestration_v2_projection_threads app ON app.thread_id=p.thread_id" : ""}
     WHERE p.status IN ('completed','interrupted','failed','cancelled')`);
 		for (const r of rows.iterate()) {
 			const provider = t3Provider(r.driver, r.instance, instances.get(r.instance));
@@ -2119,11 +2263,38 @@ function t3Turns(path) {
 			const u = parse(r.usage);
 			const time = numericTime(r.ended || r.started);
 			const model = r.model || u?.models?.[0];
+			if (!r.deleted && !u?.localCommand) recordSpan(file, sid, r.nativeTurn || "t3/" + r.id, numericTime(r.started), numericTime(r.ended));
 			const parts = u && ["complete", "partial"].includes(u.usageStatus) ? inputParts(u.inputTokens, u.outputTokens, u.cachedInputTokens ?? 0, u.cacheCreationTokens ?? 0) : null;
 			if (parts?.some(Boolean)) record(file, time, sid, "t3/" + r.id, model, parts);
 			else if (r.status === "completed") observe(file, time, sid, model);
 		}
-		return [...files.values()].filter((f) => f.events.length || f.observations?.length);
+		return [...files.values()].filter((f) => f.events.length || f.observations?.length || f.spans?.length);
+	});
+}
+function delegations(path, instances) {
+	return withDatabase(path, (db) => {
+		const files = /* @__PURE__ */ new Map();
+		const runs = columns(db, "orchestration_v2_projection_runs");
+		const tasks = columns(db, "orchestration_v2_projection_subagents");
+		const childThreads = tasks.has("origin") && tasks.has("driver") && tasks.has("child_thread_id") && columns(db, "orchestration_v2_projection_threads").has("active_provider_thread_id") && columns(db, "orchestration_v2_projection_provider_threads").has("payload_json");
+		const rows = db.prepare(`SELECT s.subagent_id id, s.completed_at ended, s.status, r.provider driver,
+      ${runs.has("provider_instance_id") ? "r.provider_instance_id" : "NULL"} instance,
+      ${childThreads ? "CASE WHEN s.origin='provider_native' AND s.driver='codex' THEN json_extract(p.payload_json,'$.nativeThreadRef.nativeId') END" : "NULL"} spawn,
+      json_extract(r.payload_json,'$.modelSelection.model') parent,
+      COALESCE(NULLIF(json_extract(s.payload_json,'$.executedModel'),''),
+        json_extract(s.payload_json,'$.model'), json_extract(s.payload_json,'$.modelSelection.model')) child
+      FROM orchestration_v2_projection_subagents s
+      JOIN orchestration_v2_projection_runs r ON r.run_id=s.run_id
+      ${childThreads ? `LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=s.child_thread_id
+      LEFT JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id=t.active_provider_thread_id` : ""}
+      WHERE s.status IN ('completed','failed','cancelled','interrupted') AND s.completed_at IS NOT NULL`);
+		for (const r of rows.iterate()) {
+			const provider = t3Provider(r.driver, r.instance, instances.get(r.instance));
+			if (!files.has(provider)) files.set(provider, blankFile(hash("tasks/" + provider), provider, "t3:tasks"));
+			const task = r.spawn && provider === "codex" ? "spawn/" + r.spawn : r.id;
+			recordHandoff(files.get(provider), numericTime(r.ended), task, r.parent, r.child, r.status);
+		}
+		return [...files.values()].filter((f) => f.handoffs?.length);
 	});
 }
 function actions(path) {
@@ -2161,6 +2332,7 @@ function activity(path) {
 	});
 }
 function readT3(report, path) {
+	const instances = t3Instances(path);
 	try {
 		report.activity = activity(path);
 	} catch {}
@@ -2168,7 +2340,11 @@ function readT3(report, path) {
 		report.actions = actions(path);
 	} catch {}
 	try {
-		report.turnFiles = t3Turns(path);
+		report.turnFiles = t3Turns(path, instances);
+	} catch {}
+	try {
+		const tasks = delegations(path, instances);
+		if (tasks.length) (report.turnFiles ??= []).push(...tasks);
 	} catch {}
 }
 // server/scanner.mjs
@@ -2190,6 +2366,7 @@ async function scan({ expected, locations = [] } = {}) {
 	report.unreadable = unreadable;
 	report.legacy = legacy;
 	const retry = [];
+	const links = /* @__PURE__ */ new Map();
 	async function worker(queue, firstPass) {
 		while (queue.length) {
 			const [path, { provider, source, location }] = queue.pop();
@@ -2210,7 +2387,7 @@ async function scan({ expected, locations = [] } = {}) {
 					provider,
 					source,
 					location
-				}));
+				}, links));
 			} catch {
 				if (firstPass) retry.push([path, {
 					provider,
@@ -2227,6 +2404,7 @@ async function scan({ expected, locations = [] } = {}) {
 		await new Promise((resolve) => setTimeout(resolve, 350));
 		await Promise.all(Array.from({ length: 3 }, () => worker(retry, false)));
 	}
+	linkCodexSpawns(links);
 	readT3(report, join$1(state, "statev2.sqlite"));
 	return report;
 }
