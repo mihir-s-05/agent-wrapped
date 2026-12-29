@@ -3,18 +3,9 @@ import { createServer } from 'node:http'
 import { asset, standalone, website } from './assets.js'
 import { allowedOrigin, deviceList, prepareDevice } from './companion.js'
 import { extname } from 'node:path'
-import { knownProvider } from './catalog.js'
-import { discover, validId } from './discovery.js'
-import { recap } from './calendar.js'
-import {
-  cached,
-  collect,
-  safeError,
-  info,
-  importSnapshot,
-  forgetLocation,
-  LocationError,
-} from './collect.js'
+import { createGzip } from 'node:zlib'
+import { discover, localId, validId } from './discovery.js'
+import { collect, safeError, LocationError } from './collect.js'
 import { browse } from './locations.mjs'
 
 const port = Number(process.env.PORT || 4317)
@@ -33,15 +24,6 @@ const vite = dev
       await import('vite')
     ).createServer({ server: { middlewareMode: true, hmr: false }, appType: 'spa' })
   : null
-let inventory,
-  expires = 0
-function inventoryFor(refresh = false) {
-  if (!inventory || refresh || expires < Date.now()) {
-    inventory = discover()
-    expires = Date.now() + 60000
-  }
-  return inventory
-}
 function json(res, data, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
   res.end(JSON.stringify(data))
@@ -53,36 +35,28 @@ async function api(req, res) {
     req.headers['content-type'] !== 'application/json'
   )
     return json(res, {}, 403)
-  if (standalone && !['/api/companion', '/api/device', '/api/devices'].includes(req.url))
+  const companion = ['/api/companion', '/api/devices', '/api/device']
+  if (
+    !companion.includes(req.url) &&
+    (standalone || !['/api/sources', '/api/read', '/api/browse'].includes(req.url))
+  )
     return json(res, {}, 404)
-  if (req.url === '/api/import') {
-    let raw = ''
-    for await (const chunk of req) {
-      raw += chunk
-      if (raw.length > 128 * 1024 * 1024) return json(res, { error: 'File exceeds 128 MB.' }, 413)
-    }
-    try {
-      return json(res, await importSnapshot(raw.trim()))
-    } catch {
-      return json(res, { error: 'Choose an .awr file made by this version of the scanner.' }, 400)
-    }
-  }
   let body = ''
   for await (const chunk of req) {
     body += chunk
-    if (body.length > 12000) return json(res, {}, 413)
+    if (body.length > 1024 * 1024) return json(res, {}, 413)
   }
   const params = JSON.parse(body)
   if (req.url === '/api/companion') return json(res, { origin: allowedOrigin() })
-  if (req.url === '/api/devices') return json(res, deviceList(await inventoryFor(true)))
+  if (req.url === '/api/devices') return json(res, deviceList(await discover()))
   if (req.url === '/api/device') {
     try {
-      return json(res, await prepareDevice(params, inventoryFor))
+      return json(res, await prepareDevice(params, discover))
     } catch (err) {
       return json(res, { error: err.message }, 400)
     }
   }
-  const { year, zone, ids, id, route: key, os, refresh, focus, add, path, locationKey } = params
+  const { id, route: key, os, locations, add, path } = params
   if (req.url === '/api/browse') {
     try {
       return json(res, await browse(path))
@@ -90,51 +64,42 @@ async function api(req, res) {
       return json(res, { error: 'Can’t open that folder here. Paste its full path instead.' }, 400)
     }
   }
-  if (req.url === '/api/forget') {
-    try {
-      return json(res, await forgetLocation(id, locationKey))
-    } catch (error) {
-      return json(
-        res,
-        { error: error instanceof LocationError ? error.message : 'Couldn’t remove that location.' },
-        400,
-      )
-    }
-  }
-  if (req.url === '/api/recap') {
-    if (!Array.isArray(ids) || ids.length > 100 || !ids.every((id) => typeof id === 'string'))
-      return json(res, {}, 400)
-    const snaps = await Promise.all([...new Set(ids)].map(cached))
-    if (snaps.includes(null))
-      return json(res, { error: 'A scan expired. Refresh your environments.' }, 400)
-    if (focus != null && (typeof focus !== 'string' || !knownProvider(focus))) return json(res, {}, 400)
-    const result = recap(snaps, year, zone, focus)
-    return json(res, result)
-  }
-  const listing = req.url === '/api/sources'
-  const { environments, routes, tailscale, links } = await inventoryFor(listing && refresh)
-  if (listing) {
-    const sources = await Promise.all(
-      environments.map(async (e) => ({ ...e, info: info(await cached(e.id)) })),
-    )
+  if (req.url === '/api/sources') {
+    const { environments, routes, tailscale, links } = await discover()
     return json(res, {
-      sources,
+      sources: environments,
       routes: routes.map(({ match, name, ...rest }) => ({ ...rest, alias: name })),
       tailscale,
       links,
     })
   }
-  if (req.url !== '/api/read') return json(res, {}, 404)
-  let env = environments.find((e) => e.id === id)
-  const target = routes.find((r) => r.key === key)
   if (id != null && !validId(id)) return json(res, { error: 'Select an available environment.' }, 400)
-  if (!env && id && target && (await cached(id))?.via === key) env = { id }
-  if ((id && !env) || (!env?.local && !target) || (env?.local && key) || env?.expired)
-    return json(res, { error: 'Select an available environment.' }, 400)
-  const route = target && { ...target, os: ['windows', 'linux', 'darwin'].includes(os) ? os : target.os }
+  let env, route
+  if (!key) {
+    if (id === (await localId())) env = { id, local: true }
+  } else {
+    // Resolve the route again on each read. A direct Tailscale scan learns
+    // the device ID on first contact and verifies it on subsequent reads.
+    const { environments, routes } = await discover()
+    const target = routes.find((r) => r.key === key)
+    env = environments.find((e) => e.id === id)
+    if (target && !env?.local && !env?.expired && (env || target.tail)) {
+      if (!env && id) env = { id }
+      route = { ...target, os: ['windows', 'linux', 'darwin'].includes(os) ? os : target.os }
+    }
+  }
+  if (key ? !route : !env?.local) return json(res, { error: 'Select an available environment.' }, 400)
   try {
-    const report = await collect({ env, route, add })
-    return json(res, report)
+    const scan = await collect({ env, route, locations, add })
+    // Large histories go straight to the tab's worker. The server never
+    // retains a snapshot or a handle that can retrieve one.
+    if (!/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return json(res, scan)
+    const payload = JSON.stringify(scan)
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' })
+    const gzip = createGzip({ level: 2 })
+    gzip.on('error', () => res.destroy())
+    gzip.pipe(res)
+    gzip.end(payload)
   } catch (err) {
     if (err instanceof LocationError) return json(res, { error: err.message }, 400)
     return json(res, { error: safeError(err, !!route) }, 502)
@@ -142,6 +107,7 @@ async function api(req, res) {
 }
 const server = createServer(async (req, res) => {
   try {
+    res.setHeader('Cache-Control', 'no-store')
     const host = req.headers.host
     const crossSite =
       (req.headers.origin && req.headers.origin !== 'http://' + host) ||
@@ -173,7 +139,6 @@ const server = createServer(async (req, res) => {
     }
     const file = path === '/' || path === '/connect' ? 'index.html' : path.slice(1)
     if (!/^(?:(?:assets|marks)\/)?[\w.-]+$/.test(file) || !mime[extname(file)]) return json(res, {}, 404)
-    if (file === 'index.html') res.setHeader('Cache-Control', 'no-store')
     const content = await asset(file)
     res.writeHead(200, { 'Content-Type': mime[extname(file)], 'Content-Length': content.length })
     res.end(content)

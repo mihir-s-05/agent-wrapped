@@ -61,6 +61,7 @@ function FileBrowser({ onPick, onBack }) {
         <Search size={18} />
         <input
           type="search"
+          autoComplete="off"
           aria-label="Filter files and folders"
           placeholder="Filter files and folders"
           value={term}
@@ -194,7 +195,7 @@ export function AgentLocation({ data, choices, initial, query, onBack, onSuccess
       <button className="text-btn" onClick={onBack} disabled={busy}>
         <ArrowLeft size={15} /> Back
       </button>
-      <form className="add-location" onSubmit={add}>
+      <form className="add-location" onSubmit={add} autoComplete="off">
         <fieldset disabled={busy} onChange={() => setError('')}>
           <label>
             Agent
@@ -409,17 +410,17 @@ export function AgentLocation({ data, choices, initial, query, onBack, onSuccess
             ? 'Adding your sessions ends the demo.'
             : byHand
               ? source?.info
-                ? 'If you import this session’s log later, remove the manual entry to avoid counting it twice.'
+                ? 'Reloading clears manual entries. Remove this entry if you import the same session’s log.'
                 : 'Scan this computer in Environments first.'
               : hosted
                 ? 'Files stay in this tab. Reloading clears your selection.'
-                : 'Agent Wrapped checks this location on future scans. Removing it leaves your files untouched.'}
+                : 'This tab rechecks the location when you refresh a scan. Reloading forgets the path.'}
         </p>
         <button className="primary wide" disabled={!ready}>
           {busy || source?.loading ? (
             <>
               <LoaderCircle className="loading" />
-              {byHand && !source?.loading ? 'Saving…' : 'Scanning…'}
+              {byHand && !source?.loading ? 'Adding…' : 'Scanning…'}
             </>
           ) : (
             <>

@@ -12,7 +12,7 @@ import { readT3 } from './readers/t3.mjs'
 export { codex, claude, codexTokens } from './readers/session.mjs'
 
 export { format }
-export async function scan({ known = [], expected, locations = [] } = {}) {
+export async function scan({ expected, locations = [] } = {}) {
   const id = await readFile(join(state, 'environment-id'), 'utf8')
     .then((s) => s.trim())
     .catch(() => null)
@@ -31,7 +31,6 @@ export async function scan({ known = [], expected, locations = [] } = {}) {
   report.cascadeArchives = cascadeArchives
   report.unreadable = unreadable
   report.legacy = legacy
-  const reuse = new Set(known)
   const retry = []
   async function worker(queue, firstPass) {
     while (queue.length) {
@@ -50,16 +49,6 @@ export async function scan({ known = [], expected, locations = [] } = {}) {
             ...(location ? [location] : []),
           ].join('/'),
         )
-        if (
-          !/\.(db|vscdb|sqlite3?)$/.test(path) &&
-          source !== 'editor:vscode' &&
-          provider !== 'vibe' &&
-          provider !== 'fx' &&
-          reuse.has(key)
-        ) {
-          report.unchanged.push(key)
-          continue
-        }
         report.files.push(...(await readSession(path, { key, provider, source, location })))
       } catch {
         // A writer can briefly hold an exclusive lock, especially on Windows.

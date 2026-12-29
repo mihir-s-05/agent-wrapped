@@ -1,16 +1,18 @@
 // Keep the smoke test dependency-free so it can run on a clean computer.
 export async function checkPortable(files) {
   const { spawn, execFile } = await import('node:child_process')
+  const { Worker } = await import('node:worker_threads')
+  const { pathToFileURL } = await import('node:url')
   const { once } = await import('node:events')
   const { promisify } = await import('node:util')
   const { join, dirname } = await import('node:path')
   const { tmpdir } = await import('node:os')
-  const { mkdtemp, rm, mkdir, writeFile, readFile } = await import('node:fs/promises')
+  const { mkdtemp, rm, mkdir, writeFile, readFile, access, readdir } = await import('node:fs/promises')
   const { createServer } = await import('node:net')
   const assert = (await import('node:assert/strict')).default
   const dir = await mkdtemp(join(tmpdir(), 'wrapped-test-'))
   const folder = join(dir, 'Agent Wrapped')
-  let server
+  let server, tab
   try {
     for (const [name, bytes] of files) {
       assert.match(name, /^Agent Wrapped\/[a-zA-Z0-9@_. /-]+$/)
@@ -33,6 +35,7 @@ export async function checkPortable(files) {
       LOCALAPPDATA: dir,
       T3CODE_HOME: join(dir, '.t3'),
       PATH: dir,
+      AW_TAILSCALE_BIN: join(dir, 'tailscale'),
       PORT: String(port),
       SystemRoot: process.env.SystemRoot,
       ProgramFiles: dir,
@@ -47,6 +50,25 @@ export async function checkPortable(files) {
     }
     await writeFile(join(local, 'events.jsonl'), JSON.stringify(event))
     const opts = { env, cwd: folder, windowsHide: true }
+    // Exercise the ZIP's actual browser worker in an isolated thread. A new
+    // thread represents a different tab, even when the server stays up.
+    const assets = join(folder, 'dist', 'assets')
+    const worker = (await readdir(assets)).find((name) => /^localWorker-[-\w]+\.js$/.test(name))
+    assert.ok(worker, 'Missing local recap worker in the portable app')
+    const shim = join(dir, 'browser.mjs')
+    await writeFile(
+      shim,
+      [
+        "import { parentPort, workerData } from 'node:worker_threads'",
+        'const http = globalThis.fetch',
+        'globalThis.fetch = (path,init) => http(new URL(path,workerData.host),init)',
+        'globalThis.self = {postMessage(data){parentPort.postMessage(data)}}',
+        'await import(workerData.url)',
+        "parentPort.on('message',data=>self.onmessage({data}))",
+      ].join('\n'),
+    )
+    const newTab = () =>
+      new Worker(shim, { workerData: { host: hostname, url: pathToFileURL(join(assets, worker)).href } })
     async function startServer() {
       server = spawn(process.execPath, ['server/index.js'], {
         ...opts,
@@ -59,17 +81,29 @@ export async function checkPortable(files) {
     }
     await startServer()
     const post = async (route, body = {}) => {
+      if (['read', 'import', 'recap', 'forget'].includes(route)) {
+        const params = route === 'import' ? { file: new Blob([body]) } : body
+        const answer = once(tab, 'message')
+        tab.postMessage({ id: 1, action: route === 'recap' ? 'report' : route, params })
+        const [packet] = await answer
+        if (packet.error) throw Error(packet.error)
+        return packet.result
+      }
       const res = await fetch(hostname + '/api/' + route, {
         method: 'POST',
         headers: { 'x-agent-wrapped': '1', 'content-type': 'application/json' },
         body: typeof body === 'string' ? body : JSON.stringify(body),
         signal: AbortSignal.timeout(30000),
       })
+      assert.equal(res.headers.get('cache-control'), 'no-store')
       const data = await res.json()
       assert.equal(res.status, 200, data.error)
       return data
     }
-    const page = await (await fetch(hostname)).text()
+    tab = newTab()
+    const initial = await fetch(hostname)
+    assert.equal(initial.headers.get('cache-control'), 'no-store')
+    const page = await initial.text()
     assert.ok(page.includes('Agent Wrapped'))
     for (const href of page.matchAll(/(?:src|href)="(\/[^"]+)"/g))
       assert.ok((await fetch(hostname + href[1])).ok)
@@ -95,9 +129,21 @@ export async function checkPortable(files) {
     assert.equal(device.sessions, 1)
     assert.deepEqual(device.agents, ['copilot'])
     const listing = await post('sources')
-    assert.equal(listing.sources.find((s) => s.local).info, null)
+    assert.equal(listing.sources.find((s) => s.local).info, undefined)
     const { id } = listing.sources.find((source) => source.local)
     const info = await post('read', { id })
+    // A bad SSH selection must never fall back to reading the local machine.
+    await assert.rejects(post('read', { id, route: 'unknown' }), /available environment/)
+    for (const path of ['recap', 'forget', 'import']) {
+      const response = await fetch(hostname + '/api/' + path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-agent-wrapped': '1' },
+        body: JSON.stringify({ ids: [id] }),
+      })
+      assert.equal(response.status, 404)
+    }
+    assert.equal((await post('sources')).sources[0].info, undefined)
+    await assert.rejects(access(join(dir, '.agent-wrapped')), { code: 'ENOENT' })
     assert.equal(info.unreadable, 0)
     assert.equal(info.providers.copilot, 1)
     await assert.rejects(
@@ -122,6 +168,13 @@ export async function checkPortable(files) {
     assert.equal(thisYear.reports[0].sessions, 0)
     const utc = await post('recap', { ...req, year: 2026, zone: 'UTC' })
     assert.equal(utc.reports[0].rows[0].day, '2026-01-01')
+    const nativeLog = join(local, 'events.jsonl')
+    await writeFile(nativeLog, '')
+    await post('read', { id })
+    assert.equal((await post('recap', req)).reports[0].sessions, 0)
+    await writeFile(nativeLog, JSON.stringify(event))
+    await post('read', { id })
+    assert.equal((await post('recap', req)).reports[0].sessions, 1)
     const scanner = await (await fetch(hostname + '/scanner.mjs')).text()
     await writeFile(join(folder, 'standalone.mjs'), scanner)
     await promisify(execFile)(process.execPath, ['standalone.mjs', '--save'], opts)
@@ -161,6 +214,7 @@ export async function checkPortable(files) {
     const withAgent = await post('read', { id, add })
     assert.equal(withAgent.locations.length, 1)
     assert.equal(withAgent.locations[0].files, 1)
+    await assert.rejects(post('read', { id, route: 'different-host' }), /switching SSH hosts/)
     const forAgent = { ...req, focus: add.provider }
     const result = await post('recap', forAgent)
     assert.doesNotMatch(JSON.stringify(result), /never in reports|My sessions|example\.jsonl/)
@@ -196,12 +250,7 @@ export async function checkPortable(files) {
     assert.equal(byHand.locations.length, 1)
     assert.equal(byHand.locations[0].mode, 'entry')
     await assert.rejects(post('read', { id, add: entry }), /already added/)
-    const closed = once(server, 'close')
-    server.kill()
-    await closed
-    await startServer()
-    const restored = (await post('sources')).sources.find((s) => s.local).info
-    assert.equal(restored.locations[0].key, byHand.locations[0].key)
+    // Manual sessions stay available for a fresh read in this tab only.
     await post('read', { id })
     const manual = await post('recap', forAgent)
     assert.equal(manual.focused[0].sessions, 1)
@@ -214,13 +263,56 @@ export async function checkPortable(files) {
     assert.equal((await post('recap', forAgent)).focused[0].sessions, 2)
     for (const l of noCount.locations) await post('forget', { id, locationKey: l.key })
     assert.equal((await post('recap', forAgent)).focused[0].sessions, 0)
+    await post('read', { id, add: entry })
+    await tab.terminate()
+    tab = newTab()
+    await assert.rejects(post('recap', req), /Scan your devices again/)
+    const clean = await post('read', { id })
+    assert.deepEqual(clean.locations, [])
+    assert.equal((await post('recap', forAgent)).focused[0].sessions, 0)
+    await assert.rejects(access(join(dir, '.agent-wrapped')), { code: 'ENOENT' })
+    // A valid cache from an earlier release must be ignored and left alone.
+    const { createHash } = await import('node:crypto')
+    const { gzipSync } = await import('node:zlib')
+    const legacy = join(dir, '.agent-wrapped', 'sessions')
+    await mkdir(legacy, { recursive: true })
+    const filename =
+      createHash('sha256')
+        .update('5/' + id)
+        .digest('hex')
+        .slice(0, 24) + '.gz'
+    const fixture = gzipSync(
+      JSON.stringify({
+        format: 5,
+        id,
+        files: [],
+        unchanged: [],
+        activity: null,
+        locations: [{ ...entry, key: 'a'.repeat(24) }],
+        readAt: new Date().toISOString(),
+        unreadable: 0,
+        legacy: 0,
+      }),
+    )
+    await writeFile(join(legacy, filename), fixture)
+    const closed = once(server, 'close')
+    server.kill()
+    await closed
+    await startServer()
+    assert.equal((await post('sources')).sources[0].info, undefined)
+    const last = await post('read', { id })
+    assert.deepEqual(last.locations, [])
+    assert.equal(last.providers.copilot, 1)
+    assert.deepEqual(await readdir(legacy), [filename])
+    assert.deepEqual(await readFile(join(legacy, filename)), fixture)
     return [
       process.platform,
       process.version,
       'passed',
-      'scan, cache, time zones, import, manual files, custom agents, deduplication and removal',
+      'stateless scans, tab isolation, time zones, import, custom agents, deduplication and removal',
     ].join(' ')
   } finally {
+    await tab?.terminate()
     if (server && server.exitCode === null && server.signalCode === null) {
       const closed = once(server, 'close')
       server.kill()

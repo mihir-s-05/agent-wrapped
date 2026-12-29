@@ -285,6 +285,7 @@ function App() {
   return (
     <main
       className={'app ' + chapters[stage].theme}
+      aria-busy={data.loading}
       style={{ '--duration': chapterMs + 'ms' }}
       onTouchStart={(e) => {
         startTouch.current =
@@ -372,6 +373,14 @@ function App() {
     </main>
   )
 }
-createRoot(document.getElementById('root')).render(
-  !hosted && location.pathname === '/connect' ? <Companion /> : <App />,
-)
+const root = createRoot(document.getElementById('root'))
+root.render(!hosted && location.pathname === '/connect' ? <Companion /> : <App />)
+
+if (!hosted) {
+  // Drop the UI and its worker even when the browser keeps a page alive for
+  // back/forward navigation. Going back starts a new document and scan.
+  window.addEventListener('pagehide', () => root.unmount(), { once: true })
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) window.location.reload()
+  })
+}

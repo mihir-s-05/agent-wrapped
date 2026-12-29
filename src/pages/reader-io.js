@@ -1,15 +1,13 @@
 // Only the files passed to this worker exist in its file system. The native
 // readers see the same byte chunks and request identifiers on both platforms.
 import { Buffer } from 'buffer'
-import { sha256 } from '@noble/hashes/sha2.js'
+import { digest } from '../scanFile.js'
 import { Decompress } from 'fzstd'
 import initSqlJs from 'sql.js'
 import wasm from 'sql.js/dist/sql-wasm-browser.wasm?url'
 import { dirname, basename, join } from 'path-browserify'
 
 export { dirname, basename, join, Buffer }
-const digest = (s) => Buffer.from(sha256(new TextEncoder().encode(s)))
-export const uid = (s) => digest(s).toString('hex', 0, 12)
 export const hash = (s) => digest(s).toString('base64', 0, 15).replaceAll('+', '-').replaceAll('/', '_')
 
 export const files = new Map()

@@ -45,7 +45,10 @@ const assets = new Set([
   ...Object.keys(harnesses).map(logoPath),
 ])
 for (const entry of await readdir('dist/assets', { withFileTypes: true })) {
-  if (entry.isFile() && /^(index-[-\w]+\.(?:css|js)|inter-[-\w]+\.woff2)$/.test(entry.name))
+  if (
+    entry.isFile() &&
+    /^(index-[-\w]+\.(?:css|js)|localWorker-[-\w]+\.js|inter-[-\w]+\.woff2)$/.test(entry.name)
+  )
     assets.add('/assets/' + entry.name)
 }
 for (const name of assets) {
@@ -88,7 +91,17 @@ add(
   'Start on Windows.cmd',
   '@echo off\r\ncd /d "%~dp0"\r\nnode server/index.js --open\r\nif errorlevel 1 pause\r\n',
 )
-for (const dep of ['react', 'react-dom', 'scheduler', 'lucide-react', '@fontsource-variable/inter']) {
+for (const dep of [
+  'react',
+  'react-dom',
+  'scheduler',
+  'lucide-react',
+  '@fontsource-variable/inter',
+  '@noble/hashes',
+  'buffer',
+  'base64-js',
+  'ieee754',
+]) {
   add('licenses/' + dep.replace('/', '-') + '.txt', await readFile(join('node_modules', dep, 'LICENSE')))
 }
 await mkdir('release', { recursive: true })

@@ -147,11 +147,15 @@ async function links() {
     }
   }
 }
+export async function localId() {
+  const id = await readFile(join(dir, 'environment-id'), 'utf8')
+    .then((s) => s.trim())
+    .catch(() => null)
+  return validId(id) ? id : 'local-host'
+}
 export async function discover() {
   const [id, label, linked, status, config] = await Promise.all([
-    readFile(join(dir, 'environment-id'), 'utf8')
-      .then((s) => s.trim())
-      .catch(() => null),
+    localId(),
     t3(['environment', 'name'], 6000)
       .then((n) => n.replace(/ \(the machine name\)$/, ''))
       .catch(() => hostname()),
@@ -160,9 +164,7 @@ export async function discover() {
     readFile(join(homedir(), '.ssh', 'config'), 'utf8').catch(() => ''),
   ])
   const routes = routesFor(status, sshAliases(config))
-  const environments = [
-    { id: validId(id) ? id : 'local-host', label, local: true, os: process.platform },
-  ]
+  const environments = [{ id, label, local: true, os: process.platform }]
   for (const { environmentId, label, expiresAt } of linked || []) {
     if (
       !validId(environmentId) ||

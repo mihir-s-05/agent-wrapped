@@ -60,8 +60,8 @@ export function t3Provider(driver, instance, registryId) {
   }
   return 'acp'
 }
-// Keep these rows separate until cached files from the same machine have been
-// reunited with the fresh scan. Only turnTokenUsage is billable request usage.
+// Keep T3 rows separate so native session records take priority when
+// combining computers. Only turnTokenUsage is billable request usage.
 // The similarly named tokenUsage describes the current context window.
 export function t3Turns(path) {
   // Display names and instance IDs can be customized. Prefer the registry

@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import { Wordmark } from '../Controls.jsx'
-import { api } from '../localSources.js'
+import { api } from '../api.js'
 import { integer, logoPath, providerName } from '../data.js'
 import { receiveConnection } from './channel.js'
 

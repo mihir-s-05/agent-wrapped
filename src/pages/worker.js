@@ -1,7 +1,7 @@
 import { recap } from '../../server/calendar.js'
 import { info, validEntry, withEntry } from '../../server/snapshot.js'
-import { emptyScan, importFiles, unpack } from './imports.js'
-import { uid } from './reader-io.js'
+import { emptyScan, importFiles } from './imports.js'
+import { uid, unpack } from '../scanFile.js'
 import { demoScan } from './demo.js'
 
 // Keep per-request metadata in the worker. Only aggregated reports, names of

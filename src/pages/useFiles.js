@@ -1,37 +1,12 @@
 import './pages.css'
 import { useState } from 'react'
 
-let worker
-let serial = 0
-const requests = new Map()
-function startWorker() {
-  worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })
-  worker.onmessage = ({ data }) => {
-    const request = requests.get(data.id)
-    if (!request) return
-    if (data.progress) return request.progress?.(data.progress)
-    requests.delete(data.id)
-    if (data.error) request.reject(Error(data.error))
-    else request.resolve(data.result)
-  }
-  worker.onerror = () =>
-    stopWorker('The file reader stopped. Reload this page and try a smaller selection.')
-}
-function stopWorker(message) {
-  worker?.terminate()
-  worker = undefined
-  for (const request of requests.values()) request.reject(Error(message))
-  requests.clear()
-}
-function request(action, params, progress) {
-  return new Promise((resolve, reject) => {
-    if (!worker) startWorker()
-    const id = ++serial
-    requests.set(id, { resolve, reject, progress })
-    worker.postMessage({ id, action, params })
-  })
-}
-startWorker()
+import { workerClient } from '../workerClient.js'
+
+const { start, request } = workerClient(
+  () => new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }),
+)
+start()
 export const getReport = (params) => request('report', params)
 export const browse = undefined
 export function useSources() {

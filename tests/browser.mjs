@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { join } from 'node:path'
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile, mkdir, access } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -70,6 +70,7 @@ try {
     HOME: root,
     USERPROFILE: root,
     PATH: root,
+    AW_TAILSCALE_BIN: join(root, 'tailscale'),
     T3CODE_HOME: join(root, '.t3'),
     CLAUDE_CONFIG_DIR: '',
     CODEX_HOME: '',
@@ -136,12 +137,23 @@ try {
     [1366, 768],
     [390, 844],
   ]) {
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       timezoneId,
       viewport: { width, height },
       reducedMotion: 'reduce',
     })
+    const page = await context.newPage()
     const errors = []
+    context.on('request', (r) => {
+      if (!/^https?:/.test(r.url())) return
+      const u = new URL(r.url())
+      if (u.origin !== url) errors.push('Unexpected request outside loopback')
+      if (r.method() === 'POST') {
+        if (!['/api/read', '/api/sources', '/api/browse'].includes(u.pathname))
+          errors.push('Unexpected API request')
+        if (r.postData()?.includes('studio-example')) errors.push('Sent a manual entry to the server')
+      }
+    })
     page.on('pageerror', (err) => errors.push(err.message))
     let expectedBadPath = false
     page.on('console', (m) => {
@@ -183,10 +195,8 @@ try {
     await button('Details for GitHub Copilot').waitFor()
     await search.fill('composer')
     await button('Details for Cursor').click()
-    await Promise.all([
-      page.waitForResponse((r) => r.url().endsWith('/api/recap')),
-      button('View Cursor recap').click(),
-    ])
+    await button('View Cursor recap').click()
+    await page.locator('main.app[aria-busy="false"]').waitFor()
     await button('Play my recap').click()
     await button('Pause recap').click()
     await page.getByText(/didn’t include token counts/).waitFor()
@@ -197,10 +207,8 @@ try {
       assert.equal(await page.getByText(/undefined|NaN|Infinity/).count(), 0)
     }
     await page.locator('.agent-button').click()
-    await Promise.all([
-      page.waitForResponse((r) => r.url().endsWith('/api/recap')),
-      button('Back to all agents').click(),
-    ])
+    await button('Back to all agents').click()
+    await page.locator('main.app[aria-busy="false"]').waitFor()
     await button('Streak').click()
     assert.match(await page.locator('.chapter-copy h2').innerText(), /2 days/)
     await button('Next month').click()
@@ -220,10 +228,8 @@ try {
     await page.keyboard.press('Escape')
     await page.locator('.footnote button').last().click()
     await page.locator('.field select').last().selectOption('UTC')
-    await Promise.all([
-      page.waitForResponse((r) => r.url().endsWith('/api/recap')),
-      button('Apply calendar').click(),
-    ])
+    await button('Apply calendar').click()
+    await page.locator('main.app[aria-busy="false"]').waitFor()
     await page.locator('.progress').getByLabel('Tokens').click()
     await button('See the breakdown').click()
     await page.locator('.receipt').getByText('352', { exact: true }).waitFor()
@@ -258,21 +264,31 @@ try {
       await gate
       await route.continue()
     })
+    await page.evaluate(() => {
+      localStorage.setItem('aw-route-test-machine', JSON.stringify({ route: 'old-ssh-host' }))
+      localStorage.setItem('aw-zone', JSON.stringify('UTC'))
+      localStorage.setItem('unrelated', 'leave me alone')
+    })
     await page.reload({ waitUntil: 'domcontentloaded' })
     await button('Play my recap').click()
     await button('Cancel wait').waitFor()
     assert.equal(await page.locator('.chapter-copy').count(), 0)
     release()
     await button('Pause recap').click()
+    assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), ['unrelated'])
+    await page.evaluate(() => localStorage.removeItem('unrelated'))
+    assert.match(await page.locator('.footnote button').last().innerText(), /America\/Phoenix/)
+    await page.locator('.env-button').click()
+    assert.equal(await page.locator('.source').count(), 1)
+    assert.equal(await page.getByLabel('Hide device names in the recap').isChecked(), false)
+    await page.keyboard.press('Escape')
     await page.locator('.footnote button').last().click()
     await page
       .locator('.field select')
       .first()
       .selectOption(String(year - 2))
-    await Promise.all([
-      page.waitForResponse((r) => r.url().endsWith('/api/recap')),
-      button('Apply calendar').click(),
-    ])
+    await button('Apply calendar').click()
+    await page.locator('main.app[aria-busy="false"]').waitFor()
     await page.getByText(/didn’t include token counts/).waitFor()
     await button('Models').click()
     await page.locator('.chapter-copy').getByText('Apr 9').waitFor()
@@ -284,6 +300,8 @@ try {
     assert.equal(await page.locator('audio,video').count(), 0)
     expectedBadPath = true
     await checkAddAgent(page, root, year)
+    await assert.rejects(access(join(root, '.agent-wrapped')), { code: 'ENOENT' })
+    assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0])
     assert.deepEqual(errors, [])
     console.log(
       'Passed',
@@ -291,7 +309,7 @@ try {
       width + '×' + height,
       'timed recap, manual additions, catalog, calendar, privacy, import and export',
     )
-    await page.close()
+    await context.close()
   }
   const ended = once(server, 'close')
   server.kill()
@@ -304,6 +322,7 @@ try {
     HOME: empty,
     USERPROFILE: empty,
     PATH: empty,
+    AW_TAILSCALE_BIN: join(empty, 'tailscale'),
     APPDATA: empty,
     LOCALAPPDATA: empty,
     T3CODE_HOME: join(empty, '.t3'),

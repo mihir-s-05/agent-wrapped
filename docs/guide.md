@@ -48,8 +48,8 @@ You can also open these files in the [local app](https://mihir-s-05.github.io/ag
 - Click the year sticker or the date in the footer. Dates start at midnight on January 1 in the selected time zone and end just before the next January 1. The default is your browser’s time zone. Changing the zone recalculates the entire recap, including your streak, from individual timestamps.
 - In the local app, **All environments** opens the machine picker. It lists the local machine and your T3 Code links. The app uses `t3 environment list --json` or read-only link metadata from the T3 database. On a Tailscale network it matches linked environment names to computers and SSH aliases. It verifies the T3 environment ID before scanning a matched host. Use **Scan details** to change the SSH host or OS.
 - **Tailscale** lists computers even if they have no T3 link. The app uses the installed Tailscale CLI. Set `AW_TAILSCALE_BIN` to its path if the app can’t find it. For WSL, configure a distinct SSH alias with the correct port in your SSH config. The SSH user needs access to the session folders and a recent Node.js on that machine. The scanner uses existing SSH keys and verified host keys, with no password prompts. T3’s authorization to read threads does not grant SSH access.
-- **Import** works without SSH. Download the scanner from the site, copy it to the computer and run `node scanner.mjs --save`. Import the resulting `agent-wrapped.awr` file on the first computer. The scanner will not overwrite a previous export. Keep this file private. Reloading the page drops the import from your selection. Stopping the server discards it from memory.
-- Refresh reads changed logs again. First scans of large compressed archives can take a couple of minutes. You can play with any subset of available computers while another machine loads.
+- **Import** works without SSH. Download the scanner from the site, copy it to the computer and run `node scanner.mjs --save`. Import the resulting `agent-wrapped.awr` file on the first computer. The scanner will not overwrite a previous export. Keep this file private. The tab reads the import in memory. Reloading discards it.
+- **Refresh all** rereads the logs, including folders you added in this tab. Large compressed archives can take a couple of minutes. You can play with any subset of available computers while another machine loads.
 
 ## Add a missing agent
 
@@ -88,6 +88,10 @@ The local server listens on IPv4 loopback. The site bundles its fonts and logos.
 
 The companion keeps results in memory. The two windows verify each other’s origin, then use a private browser channel. The companion sends the approved activity times, counts, agent and model names, and hashed identifiers directly to the recap tab. The tab clears its data when you reload. GitHub receives no scan results.
 
-The full local app stores scan results, paths you add and manual entries under `~/.agent-wrapped/sessions`. Future scans recheck your added paths. Clearing this directory with the server stopped also removes your manual entries and saved paths. Browser storage holds your time zone and saved SSH selections. Keep scan exports private. The portable ZIP contains no scan data, personal cards or recordings.
+The local app keeps each recap in its own tab. The server holds data only while answering a request. Imported scans and manual entries stay in the browser. **Environments → Clear recap → Clear now** discards the results, added paths, imports, manual entries and your device selections. Closing the tab has the same effect. Reloading starts a fresh scan with the current year and device time zone.
+
+**Older versions** wrote files under `~/.agent-wrapped/sessions`. The current app ignores that folder. If you used an older version, stop it before removing its cache files. Those files may contain your only copy of manual entries and custom paths. The current app removes its old time zone and SSH preferences when you open it at the same local address in the same browser.
+
+Cards and `.awr` scans you choose to export stay on disk until you delete them. Keep scan exports private.
 
 [Supported agents and counting rules](sources.md) · [Back to the README](../README.md)

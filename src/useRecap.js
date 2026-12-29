@@ -1,18 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { summarize } from './data.js'
-import { safeRead, save, localZone, yearAt } from './preferences.js'
+import { hosted, localZone, yearAt } from './preferences.js'
 import { getReport, useSources } from '#sources'
 
 export function useRecap() {
-  const [zone, setZone] = useState(() => {
-    const value = safeRead('aw-zone', localZone)
-    try {
-      yearAt(value)
-      return value
-    } catch {
-      return localZone
-    }
-  })
+  const [zone, setZone] = useState(localZone)
   const [year, setYear] = useState(() => yearAt(zone))
   const [result, setResult] = useState({ reports: [], years: [] })
   const [focus, setFocus] = useState(null)
@@ -65,11 +57,16 @@ export function useRecap() {
   function changeCalendar(y, z) {
     setYear(y)
     setZone(z)
-    save('aw-zone', z)
   }
 
   return {
     ...devices,
+    clear: () => {
+      devices.clear()
+      setFocus(null)
+      setHideNames(false)
+      if (!hosted) changeCalendar(yearAt(localZone), localZone)
+    },
     stats,
     allStats,
     hideNames,

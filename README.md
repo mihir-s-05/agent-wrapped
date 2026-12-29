@@ -51,9 +51,9 @@ The website builds your recap in the browser. GitHub serves the page and downloa
 
 The companion sends a copy of the usage data to the original tab only when you choose **Send to recap**. By default it includes just the selected calendar year. Machine names, paths and T3 credentials stay out of the recap. Press Ctrl+C to stop the companion.
 
-The local server listens on your computer. The scanner returns counts, timestamps, model names and opaque identifiers. Prompts and replies stay on the computer that recorded them.
+The local app keeps your recap in the open tab. **Environments → Clear recap** discards the results, imports, added paths and manual entries. Closing the tab does the same. Reloading starts a fresh scan with your device’s time zone.
 
-The local app stores scans, paths you add and manual entries in `~/.agent-wrapped/sessions`. Keep `.awr` files private. The [privacy guide](docs/guide.md#privacy) explains what gets saved and how to clear it.
+Remote scans use SSH. Prompts and replies stay on the computer that recorded them. Files you explicitly export with **Save card** or `node scanner.mjs --save` remain on disk. The [privacy guide](docs/guide.md#privacy) covers older versions and their local cache.
 
 ## Development
 

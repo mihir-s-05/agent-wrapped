@@ -213,7 +213,7 @@ function Source({ s, data }) {
       {error && (
         <p className="warning">
           {error}
-          {info ? ' Using the last scan.' : ''}
+          {info ? ' Showing this tab’s earlier results.' : ''}
         </p>
       )}
       <details open={(!info && !loading && !s.local && !s.route && !expired) || undefined}>
@@ -316,6 +316,8 @@ function Source({ s, data }) {
 export function Sources({ onClose, data, go }) {
   const [tab, setTab] = useState('t3'),
     [error, setError] = useState('')
+  const [confirmClear, setConfirmClear] = useState(false)
+  const scanning = data.busy || !!data.routeBusy || data.sources.some((s) => s.loading)
   const connected = data.sources.filter((s) => !s.expired)
   const all = connected.length > 0 && connected.every((s) => data.selected.includes(s.id))
   const peers = data.listing?.routes.filter((r) => r.tail) || []
@@ -371,11 +373,7 @@ export function Sources({ onClose, data, go }) {
             >
               {all ? 'Clear selection' : 'Select all'}
             </button>
-            <button
-              className="text-btn"
-              onClick={() => data.discover(true)}
-              disabled={data.busy || data.sources.some((s) => s.loading)}
-            >
+            <button className="text-btn" onClick={() => data.discover(true)} disabled={scanning}>
               <RefreshCw size={14} />
               Refresh all
             </button>
@@ -383,7 +381,10 @@ export function Sources({ onClose, data, go }) {
           {data.sources.map((s) => (
             <Source key={s.id} s={s} data={data} />
           ))}
-          {!data.listing?.links && (
+          {!data.listing && !data.busy && !data.issue && (
+            <p role="status">Recap cleared. Choose Refresh all to scan again.</p>
+          )}
+          {data.listing && !data.listing.links && (
             <p>T3 links unavailable. Open T3 Code or connect through Tailscale.</p>
           )}
           <p className="muted">
@@ -438,7 +439,7 @@ export function Sources({ onClose, data, go }) {
               </button>
             )
           })}
-          <button className="text-btn" onClick={() => data.discover(true)} disabled={data.busy}>
+          <button className="text-btn" onClick={() => data.discover(true)} disabled={scanning}>
             <RefreshCw size={16} />
             Refresh devices
           </button>
@@ -473,6 +474,42 @@ export function Sources({ onClose, data, go }) {
         <p className="warning" role="alert">
           {error || data.issue}
         </p>
+      )}
+      {data.sources.length > 0 && (
+        <div className="local-privacy">
+          {confirmClear ? (
+            <>
+              <p className="muted">
+                Clear scans, imports and manual entries from this tab? Your original files stay on their
+                computers.
+              </p>
+              <div className="control-row">
+                <button className="text-btn" onClick={() => setConfirmClear(false)}>
+                  Keep recap
+                </button>
+                <button
+                  className="text-btn"
+                  disabled={scanning}
+                  onClick={() => {
+                    data.clear()
+                    setError('')
+                    setConfirmClear(false)
+                    setTab('t3')
+                  }}
+                >
+                  Clear now
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="control-row">
+              <p className="muted">Results stay in this tab.</p>
+              <button className="text-btn" disabled={scanning} onClick={() => setConfirmClear(true)}>
+                Clear recap
+              </button>
+            </div>
+          )}
+        </div>
       )}
       <label className="mask-label">
         <input
@@ -534,8 +571,8 @@ export function About({ onClose }) {
         </>
       ) : (
         <p>
-          Remote scans use SSH. The local server saves counts, model names, timestamps, hashed IDs, paths
-          you add and manual entries in <code>~/.agent-wrapped</code>. It doesn’t store messages.
+          Remote scans use SSH. This tab holds your results, added paths and manual entries in memory.
+          Close it or choose Clear recap in Environments to discard them. Reloading starts a fresh scan.
         </p>
       )}
       <p className="muted">Logos belong to their respective owners. Codex is a product of OpenAI.</p>

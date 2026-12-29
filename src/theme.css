@@ -969,6 +969,20 @@ input[type='file'] {
     padding-block: 10px max(8px, env(safe-area-inset-bottom));
   }
 }
+.local-privacy {
+  border-top: 1px solid #cccac0;
+  margin-top: 15px;
+}
+.local-privacy .control-row {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.local-privacy .text-btn {
+  min-height: 40px;
+}
+.local-privacy .control-row .muted {
+  margin: 5px 0;
+}
 .mask-label {
   display: flex;
   align-items: center;

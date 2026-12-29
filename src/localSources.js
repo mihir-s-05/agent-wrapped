@@ -1,18 +1,27 @@
 import './companion/companion.css'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { safeRead, save } from './preferences.js'
-export async function api(path, params) {
-  const response = await fetch('/api/' + path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Agent-Wrapped': '1' },
-    body: params instanceof File ? params : JSON.stringify(params),
-  })
-  const result = await response.json()
-  if (!response.ok) throw Error(result.error || 'Couldn’t reach the local scanner.')
-  return result
-}
+import { api } from './api.js'
+import { workerClient } from './workerClient.js'
+
+const reader = workerClient(
+  () => new Worker(new URL('./localWorker.js', import.meta.url), { type: 'module' }),
+)
 export const browse = (path) => api('browse', { path })
-export const getReport = (params) => api('recap', params)
+export const getReport = (params) => reader.request('report', params)
+
+// Retire only the two preferences written by older local builds. Never
+// read their values or clear unrelated storage on the same origin.
+function removeOldPreferences() {
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i)
+      if (key === 'aw-zone' || /^aw-route-[a-zA-Z0-9_-]{6,100}$/.test(key)) localStorage.removeItem(key)
+    }
+  } catch {
+    // The app also works when browser storage is disabled.
+  }
+}
+
 export function useSources() {
   const [listing, setListing] = useState(null)
   const [sources, setSources] = useState([])
@@ -21,9 +30,9 @@ export function useSources() {
   const [busy, setBusy] = useState(true)
   const [routeBusy, setRouteBusy] = useState('')
   const started = useRef(false)
-  const extraSources = useRef([])
+  const current = useRef([])
   useEffect(() => {
-    extraSources.current = sources.filter((s) => s.extra)
+    current.current = sources
   }, [sources])
   const mergeSource = useCallback(
     (id, patch) => setSources((arr) => arr.map((s) => (s.id === id ? { ...s, ...patch } : s))),
@@ -34,13 +43,12 @@ export function useSources() {
       const { id, route, os } = source
       mergeSource(id, { loading: true, error: '' })
       try {
-        const info = await api('read', { id, route, os })
+        const info = await reader.request('read', { id, route, os })
         if (info.id !== id)
           throw Error(
             'This SSH host now points to a different environment. Select it again in Tailscale.',
           )
         mergeSource(id, { info, route, os, loading: false, error: '' })
-        if (route) save('aw-route-' + id, { route, os })
       } catch (err) {
         mergeSource(id, { error: err.message, loading: false })
       }
@@ -52,32 +60,24 @@ export function useSources() {
       setBusy(true)
       setIssue('')
       try {
-        const data = await api('sources', { refresh })
+        const data = await api('sources', {})
+        if (!started.current) return
+        const previous = current.current
         const items = data.sources.map((s) => {
-          const saved = safeRead('aw-route-' + s.id, null)
-          if (!s.local && !s.expired && saved && data.routes.some((r) => r.key === saved.route))
-            Object.assign(s, saved)
+          const prior = previous.find((item) => item.id === s.id)
+          if (!s.local && !s.expired && prior?.route && data.routes.some((r) => r.key === prior.route))
+            return { ...s, route: prior.route, os: prior.os }
           return s
         })
+        const extras = previous.filter((s) => s.extra && !items.some((x) => x.id === s.id))
+        const next = [...items, ...extras]
+        const live = next.filter((s) => !s.expired && (s.local || s.route))
+        await reader.request('retain', { ids: next.filter((s) => !s.expired).map((s) => s.id) })
         setListing(data)
-        setSources((old) => [
-          ...items,
-          ...old.filter((s) => s.extra && !items.some((x) => x.id === s.id)),
-        ])
-        if (!refresh)
-          setSelected(items.filter((s) => !s.expired && (s.local || s.route || s.info)).map((s) => s.id))
-        else {
-          const extras = extraSources.current.filter((s) => !items.some((x) => x.id === s.id))
-          setSelected((ids) => ids.filter((id) => [...items, ...extras].some((s) => s.id === id)))
-          for (const s of extras) if (!s.imported && s.route) read(s)
-        }
-        for (const s of items)
-          if (
-            !s.expired &&
-            (s.local || s.route) &&
-            (refresh || !s.info || Date.now() - Date.parse(s.info.readAt) > 15 * 60 * 1000)
-          )
-            read(s)
+        setSources(next)
+        if (!refresh || !previous.length) setSelected(live.map((s) => s.id))
+        else setSelected((ids) => ids.filter((id) => next.some((s) => !s.expired && s.id === id)))
+        for (const s of live) read(s)
       } catch (e) {
         setIssue(e.message)
       } finally {
@@ -89,15 +89,28 @@ export function useSources() {
   useEffect(() => {
     if (!started.current) {
       started.current = true
+      removeOldPreferences()
       discover()
     }
+    return () => {
+      started.current = false
+      reader.stop()
+    }
   }, [discover])
+  function clear() {
+    reader.stop()
+    current.current = []
+    setListing(null)
+    setSources([])
+    setSelected([])
+    setIssue('')
+  }
   const connect = async ({ route, file }) => {
     setRouteBusy(route?.key || 'import')
     try {
       const info = file
-        ? await api('import', file)
-        : await api('read', { route: route.key, os: route.os })
+        ? await reader.request('import', { file })
+        : await reader.request('read', { route: route.key, os: route.os })
       const id = info.id
       const item = {
         info,
@@ -129,8 +142,8 @@ export function useSources() {
     mergeSource(id, { loading: true })
     try {
       const info = remove
-        ? await api('forget', { id, locationKey: remove })
-        : await api('read', { id, route, os, add })
+        ? await reader.request('forget', { id, locationKey: remove })
+        : await reader.request('read', { id, route, os, add })
       if (info.id !== id) throw Error('Choose the SSH host for this computer in Environments.')
       mergeSource(id, { info, loading: false, ...(add ? { error: '' } : {}) })
       if (add) setSelected((ids) => (ids.includes(id) ? ids : [...ids, id]))
@@ -143,6 +156,7 @@ export function useSources() {
 
   return {
     listing,
+    clear,
     sources,
     selected,
     setSelected,
