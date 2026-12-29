@@ -2172,7 +2172,7 @@ function readT3(report, path) {
 	} catch {}
 }
 // server/scanner.mjs
-async function scan({ known = [], expected, locations = [] } = {}) {
+async function scan({ expected, locations = [] } = {}) {
 	const id = await readFile$1(join$1(state, "environment-id"), "utf8").then((s) => s.trim()).catch(() => null);
 	if (expected !== void 0 && expected !== id) throw Error("Environment mismatch");
 	const report = {
@@ -2189,7 +2189,6 @@ async function scan({ known = [], expected, locations = [] } = {}) {
 	report.cascadeArchives = cascadeArchives;
 	report.unreadable = unreadable;
 	report.legacy = legacy;
-	const reuse = new Set(known);
 	const retry = [];
 	async function worker(queue, firstPass) {
 		while (queue.length) {
@@ -2206,10 +2205,6 @@ async function scan({ known = [], expected, locations = [] } = {}) {
 					s.ctimeMs,
 					...location ? [location] : []
 				].join("/"));
-				if (!/\.(db|vscdb|sqlite3?)$/.test(path) && source !== "editor:vscode" && provider !== "vibe" && provider !== "fx" && reuse.has(key)) {
-					report.unchanged.push(key);
-					continue;
-				}
 				report.files.push(...await readSession(path, {
 					key,
 					provider,
