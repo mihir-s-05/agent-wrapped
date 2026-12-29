@@ -433,7 +433,7 @@ function antigravity(path, file) {
 }
 
 export async function readSession(path, { key, provider, source, location }, links) {
-  const file = blankFile(key, provider, source, /\.zst(d)?$/.test(path))
+  const file = blankFile(key, provider, source, /\.zstd?$/i.test(path))
   if (location) file.location = location
   if (source === 'records') await records(path, file)
   else if (provider === 'claude') await claude(logRecords(path, file), file)

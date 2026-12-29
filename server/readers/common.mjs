@@ -43,31 +43,28 @@ export function recordHandoff(file, time, task, parent, child, status) {
   ;(file.handoffs ??= []).push(row)
 }
 
+// These standard Codex envelopes never carry a turn or token ledger. Check
+// only the outer header. A marker inside a quoted tool result is irrelevant.
+const codexBody = /^\{(?:"timestamp":"[\dT:.Z+-]+",)?"type":"(?:response_item|compacted)"/
+const codexMetadata =
+  /"(?:session_meta|turn_context|token_usage_record|task_started|task_complete|turn_aborted|token_count)"/
+const tokenCount = Buffer.from('"token_count"')
+const usage = Buffer.from('"usage"')
+const turnDuration = Buffer.from('"turn_duration"')
+
 // Skip non-usage lines while they are still bytes. Tool payloads can be many MB.
 async function* logRecords(path, file) {
+  const codex = file.source !== 'records' && file.provider === 'codex'
+  const claude = file.source !== 'records' && file.provider === 'claude'
   let pending = [],
-    size = 0
+    size = 0,
+    skip = false
   function decode(buf) {
     if (!buf.length || (buf.length === 1 && buf[0] === 13)) return
-    if (file.source !== 'records' && file.provider === 'codex') {
-      const prefix = buf.subarray(0, 200)
-      if (
-        !prefix.includes('"session_meta"') &&
-        !prefix.includes('"turn_context"') &&
-        !prefix.includes('"token_usage_record"') &&
-        !prefix.includes('"task_started"') &&
-        !prefix.includes('"task_complete"') &&
-        !prefix.includes('"turn_aborted"') &&
-        !buf.includes('"token_count"')
-      )
-        return
-    } else if (
-      file.source !== 'records' &&
-      file.provider === 'claude' &&
-      !buf.includes('"usage"') &&
-      !buf.subarray(0, 250).includes('"turn_duration"')
-    )
-      return
+    if (codex) {
+      const head = buf.toString('latin1', 0, 200)
+      if (codexBody.test(head) || (!codexMetadata.test(head) && !buf.includes(tokenCount))) return
+    } else if (claude && !buf.includes(usage) && !buf.subarray(0, 250).includes(turnDuration)) return
     try {
       return JSON.parse(buf.toString('utf8'))
     } catch {
@@ -77,6 +74,12 @@ async function* logRecords(path, file) {
   for await (const chunk of chunks(path)) {
     let offset = 0,
       end
+    if (skip) {
+      end = chunk.indexOf(10)
+      if (end < 0) continue
+      offset = end + 1
+      skip = false
+    }
     while ((end = chunk.indexOf(10, offset)) !== -1) {
       let line = chunk.subarray(offset, end)
       if (size) {
@@ -93,6 +96,10 @@ async function* logRecords(path, file) {
       offset = end + 1
     }
     if (offset < chunk.length) {
+      if (!size && codex && codexBody.test(chunk.toString('latin1', offset, offset + 200))) {
+        skip = true
+        continue
+      }
       size += chunk.length - offset
       if (size <= 64 * 1024 * 1024) pending.push(chunk.subarray(offset))
     }

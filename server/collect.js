@@ -45,8 +45,18 @@ export function safeError(err, remote) {
     : 'Couldn’t read the local session folders.'
 }
 export async function scanHost(route, options) {
-  const source = (await asset('scanner.mjs')).toString('utf8')
-  const input = source + '\nawait printScan(' + JSON.stringify(options) + ')\n'
+  // Give the bundled scanner a real module URL so its workers can load it
+  // even over SSH. Only the shipped code goes in the URL, never scan inputs.
+  const source = (await asset('scanner.mjs')).toString('base64')
+  // Keep the error message at the start of stderr. An uncaught stack
+  // would print the entire module URL before the actual failure.
+  const input = `try {
+  const { printScan } = await import('data:text/javascript;base64,${source}')
+  await printScan(${JSON.stringify(options)})
+} catch (error) {
+  console.error(String(error.message).slice(0, 512))
+  process.exitCode = 1
+}\n`
   const config = { input, timeout: 360000, limit: 128 * 1024 * 1024 }
   const raw = route
     ? await run(

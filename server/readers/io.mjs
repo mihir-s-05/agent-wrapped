@@ -5,16 +5,15 @@ export { readFile, readdir } from 'node:fs/promises'
 export { readFileSync } from 'node:fs'
 export { zstdDecompressSync } from 'node:zlib'
 import { createReadStream } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { hash as digest } from 'node:crypto'
 import { createZstdDecompress } from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
-export const hash = (value) => createHash('sha256').update(value).digest('base64url').slice(0, 20)
+export const hash = (value) => digest('sha256', value, 'base64url').slice(0, 20)
 
 export async function* chunks(path) {
-  const stream = createReadStream(path, { highWaterMark: 256 * 1024 })
-  const input = /\.zst(d)?$/.test(path)
-    ? stream.pipe(createZstdDecompress({ chunkSize: 256 * 1024 }))
-    : stream
+  const chunkSize = 512 * 1024
+  const stream = createReadStream(path, { highWaterMark: chunkSize })
+  const input = /\.zstd?$/i.test(path) ? stream.pipe(createZstdDecompress({ chunkSize })) : stream
   const forward = (err) => input.destroy(err)
   if (input !== stream) stream.on('error', forward)
   try {

@@ -1,13 +1,13 @@
 // Bundle this entry for SSH and offline exports. All readers use Node built-ins.
 // Only usage metadata, task outcomes and opaque identifiers leave the scanner.
-import { readFile, stat, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isMainThread } from 'node:worker_threads'
 import { gzipSync } from 'node:zlib'
 import { format } from './catalog.js'
 import { state, inventory } from './inventory.mjs'
-import { hash } from './readers/common.mjs'
-import { readSession, linkCodexSpawns } from './readers/session.mjs'
+import { readFiles } from './read-files.mjs'
 import { readT3 } from './readers/t3.mjs'
 export { codex, claude, codexTokens } from './readers/session.mjs'
 
@@ -31,42 +31,7 @@ export async function scan({ expected, locations = [] } = {}) {
   report.cascadeArchives = cascadeArchives
   report.unreadable = unreadable
   report.legacy = legacy
-  const retry = []
-  const links = new Map()
-  async function worker(queue, firstPass) {
-    while (queue.length) {
-      const [path, { provider, source, location }] = queue.pop()
-      try {
-        const s = await stat(path)
-        const key = hash(
-          [
-            format,
-            provider,
-            source,
-            path,
-            s.size,
-            s.mtimeMs,
-            s.ctimeMs,
-            ...(location ? [location] : []),
-          ].join('/'),
-        )
-        report.files.push(...(await readSession(path, { key, provider, source, location }, links)))
-      } catch {
-        // A writer can briefly hold an exclusive lock, especially on Windows.
-        // Retry only failed paths, keeping successfully read sessions intact.
-        if (firstPass) retry.push([path, { provider, source, location }])
-        else report.unreadable++
-      }
-    }
-  }
-  const queue = [...entries]
-  await Promise.all(Array.from({ length: 3 }, () => worker(queue, true)))
-  if (retry.length) {
-    await new Promise((resolve) => setTimeout(resolve, 350))
-    await Promise.all(Array.from({ length: 3 }, () => worker(retry, false)))
-  }
-  linkCodexSpawns(links)
-  readT3(report, join(state, 'statev2.sqlite'))
+  await readFiles(entries, report, () => readT3(report, join(state, 'statev2.sqlite')))
   return report
 }
 export async function printScan(options) {
@@ -78,6 +43,7 @@ export async function printScan(options) {
   } else process.stdout.write(data)
 }
 if (
+  isMainThread &&
   process.argv[1] &&
   process.argv[1] !== '-' &&
   import.meta.url === pathToFileURL(process.argv[1]).href

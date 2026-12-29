@@ -227,7 +227,7 @@ function Picker({ connection }) {
         setResults((old) => ({ ...old, [item.key]: result }))
       }
     }
-    await Promise.all([one(), one()])
+    await Promise.all(Array.from({ length: Math.min(3, queue.length) }, one))
     setStage('review')
   }
   function send() {

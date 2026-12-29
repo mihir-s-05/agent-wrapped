@@ -4,6 +4,8 @@
 
 The scanner runs on each selected computer. It looks for dated records inside the session files, including sessions that ran outside T3 Code. It ignores filesystem modification dates when deciding which year an entry belongs to. An app, configuration directory or installed plugin by itself adds nothing.
 
+For large histories, the companion, local app and offline scanner read several files at once, starting with the largest archives. Each computer uses up to six workers, depending on its CPU, memory and history size. Every scan reads the files again. Agent Wrapped saves no scan cache.
+
 An agent is the app that ran a session. The model is what answered a request. For example, a GLM request in OpenCode appears under OpenCode in **Agents** and GLM in **Models**. The GLM Agent has its own reader too.
 
 - A session counts once for each calendar year in which the scanner finds activity. A dated reply or chat summary can establish an active day even when the app saved no token counts. These entries can extend a streak. A dash in a token ranking means no recorded count. Older VS Code chats can have dated session endpoints with no per-message timestamps. Only their dated endpoints count. Undated entries stay off the calendar.

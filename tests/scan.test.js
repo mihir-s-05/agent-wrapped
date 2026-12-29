@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdtemp, rm, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
@@ -8,6 +9,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
 import { codex, claude, codexTokens } from '../server/scanner.mjs'
+import { readerCount, readFiles } from '../server/read-files.mjs'
 import { info, unpack, validate } from '../server/collect.js'
 import { recap } from '../server/calendar.js'
 import { summarize } from '../src/data.js'
@@ -29,6 +31,134 @@ const notice = {
   payload: { type: 'token_count', info: { last_token_usage: usage, total_token_usage: usage } },
 }
 const file = (provider) => ({ provider, events: [], invalid: 0, inconsistent: 0 })
+
+test('worker count fits the history, CPU and memory budget', () => {
+  const gb = 1024 ** 3
+  assert.equal(readerCount(1, 4 * gb, 16, 32 * gb), 0)
+  assert.equal(readerCount(30, 1024, 16, 32 * gb), 0)
+  assert.equal(readerCount(30, 4 * gb, 2, 32 * gb), 0)
+  assert.equal(readerCount(30, 4 * gb, 16, 2 * gb), 0)
+  assert.equal(readerCount(30, 4 * gb, 16, 4 * gb), 2)
+  assert.equal(readerCount(30, 4 * gb, 5, 32 * gb), 4)
+  assert.equal(readerCount(3000, 40 * gb, 32, 64 * gb), 6)
+})
+
+test('parallel and in-process scans agree on forks, split lines and compressed logs', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'wrapped-readers-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const start = Date.parse(stamp)
+  const turn = (turn_id, model, from, to) => [
+    { type: 'event_msg', timestamp: start + from, payload: { type: 'task_started', turn_id } },
+    { type: 'turn_context', payload: { turn_id, model } },
+    { type: 'event_msg', timestamp: start + to, payload: { type: 'task_complete', turn_id } },
+  ]
+  const jsonl = (rows) => rows.map((r) => JSON.stringify(r)).join('\r\n')
+  const parent = join(dir, 'parent.jsonl')
+  const child = join(dir, 'child.jsonl.ZST')
+  const body = {
+    timestamp: stamp,
+    type: 'response_item',
+    payload: { type: 'token_count', content: 'private-' + 'a'.repeat(2 * 1024 * 1024) },
+  }
+  // The real token marker is beyond both the header and the first chunk.
+  const split = { ...notice, payload: { padding: '界'.repeat(200000), ...notice.payload } }
+  await writeFile(parent, jsonl([meta, body, ...turn('private-turn', 'alpha', 0, 5000), split, body]))
+  await writeFile(
+    child,
+    zstdCompressSync(
+      Buffer.from(
+        jsonl([
+          {
+            type: 'session_meta',
+            timestamp: start + 1000,
+            payload: {
+              id: 'private-child',
+              source: { subagent: { thread_spawn: { parent_thread_id: 's1' } } },
+            },
+          },
+          ...turn('private-turn', 'alpha', 1000, 1100),
+          ...turn('private-next', 'beta', 1500, 3000),
+        ]),
+      ),
+    ),
+  )
+  const spec = { provider: 'codex', source: 'codex' }
+  const entries = new Map([
+    [child, spec],
+    [parent, spec],
+  ])
+  async function run(count) {
+    const report = { files: [], unreadable: 0 }
+    await readFiles(
+      entries,
+      report,
+      () => {},
+      () => count,
+    )
+    return report
+  }
+  const processed = new Set()
+  const watch = (worker) => worker.on('message', () => processed.add(worker))
+  process.on('worker', watch)
+  t.after(() => process.off('worker', watch))
+  const scan = await run(2)
+  assert.equal(processed.size, 2)
+  assert.deepEqual(scan, await run(0))
+  assert.equal(scan.unreadable, 0)
+  const [fork, original] = scan.files
+  assert.equal(fork.compressed, true)
+  assert.equal(fork.spans.length, 1)
+  assert.deepEqual(fork.handoffs[0].slice(2), ['alpha', 'beta', 1])
+  assert.equal(original.events.length, 1)
+  assert.deepEqual(original.events[0].slice(3), ['alpha', 55, 40, 5, 20])
+  assert.equal(original.invalid, 0)
+  assert.doesNotMatch(JSON.stringify(scan), /private-|\.jsonl/)
+})
+
+test('workers can exit mid-read without losing or duplicating files', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'wrapped-fallback-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const entries = new Map()
+  for (const name of ['a', 'b', 'c']) {
+    const path = join(dir, name + '.jsonl')
+    await writeFile(path, JSON.stringify(ledger))
+    entries.set(path, { provider: 'codex', source: 'codex' })
+  }
+  const stop = (worker) => worker.terminate()
+  process.on('worker', stop)
+  t.after(() => process.off('worker', stop))
+  const report = { files: [], unreadable: 0 }
+  await readFiles(
+    entries,
+    report,
+    () => {},
+    () => 2,
+  )
+  assert.equal(report.unreadable, 0)
+  assert.equal(report.files.length, 3)
+  assert.equal(new Set(report.files.map((f) => f.key)).size, 3)
+  assert.equal(report.files.flatMap((f) => f.events).length, 3)
+})
+
+test('a retry picks up a newly readable file and counts permanent failures once', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'wrapped-retry-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const delayed = join(dir, 'delayed.jsonl')
+  const broken = join(dir, 'broken.jsonl.zst')
+  await writeFile(broken, 'bad archive')
+  const entries = new Map([
+    [delayed, { provider: 'codex', source: 'records' }],
+    [broken, { provider: 'codex', source: 'codex' }],
+  ])
+  const report = { files: [], unreadable: 0 }
+  await readFiles(entries, report, () => {
+    writeFileSync(delayed, JSON.stringify({ type: 'response_item', timestamp: stamp, usage }))
+  })
+  assert.equal(report.unreadable, 1)
+  assert.equal(report.files.length, 1)
+  assert.equal(report.files[0].events.length, 1)
+})
+
 test('Codex subtracts cached reads and writes from input without adding reasoning twice', async () => {
   assert.deepEqual(codexTokens(usage), [55, 40, 5, 20])
   assert.equal(codexTokens({ ...usage, cached_input_tokens: 200 }), null)
